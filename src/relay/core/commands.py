@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import paths
+from . import worker as worker_mod
 from .errors import CommandError
 from .params import ParamSpec, parse_schema
 from .safety import OpenedCommand, open_command_file
@@ -27,7 +28,16 @@ MAX_DESCRIPTION = 200
 MAX_DETAILS = 2000
 MAX_CATEGORY = 40
 
-METADATA_NAMES = ("ACEITA_ARGS", "TIMEOUT", "PARAMETROS", "CONFIRMAR", "ICONE", "CATEGORIA")
+METADATA_NAMES = (
+    "ACEITA_ARGS",
+    "TIMEOUT",
+    "PARAMETROS",
+    "CONFIRMAR",
+    "ICONE",
+    "CATEGORIA",
+    "WORKER",
+    "WORKER_OBRIGATORIO",
+)
 
 
 @dataclass
@@ -41,16 +51,21 @@ class CommandMeta:
     confirmar: bool = False
     icone: str = ""
     categoria: str = ""
+    # Programa de pé que faz o trabalho sem abrir processo (core/worker.py).
+    worker: str = ""
+    worker_obrigatorio: bool = False
     avisos: list[str] = field(default_factory=list)
 
     def to_wire(self) -> dict:
         data = asdict(self)
         data["parametros"] = None if self.parametros is None else [p.to_wire() for p in self.parametros]
-        for key in ("avisos", "detalhes", "icone", "categoria"):
+        for key in ("avisos", "detalhes", "icone", "categoria", "worker"):
             if not data[key]:
                 data.pop(key)
         if data["parametros"] is None:
             data.pop("parametros")
+        if not data["worker_obrigatorio"]:
+            data.pop("worker_obrigatorio")
         return data
 
 
@@ -129,11 +144,24 @@ def parse_metadata(name: str, source: bytes) -> CommandMeta:
                 meta.icone = value
             else:
                 meta.avisos.append("ICONE precisa ser um nome de ícone do tema, como 'computer-symbolic'")
+        elif key == "WORKER":
+            if worker_mod.valid_name(value):
+                meta.worker = value
+            else:
+                meta.avisos.append("WORKER precisa ser um nome simples, como 'tttttt' (a-z, 0-9, _ e -)")
+        elif key == "WORKER_OBRIGATORIO":
+            if isinstance(value, bool):
+                meta.worker_obrigatorio = value
+            else:
+                meta.avisos.append("WORKER_OBRIGATORIO precisa ser True ou False")
         elif key == "CATEGORIA":
             if isinstance(value, str) and 0 < len(value) <= MAX_CATEGORY and not _CONTROL.search(value):
                 meta.categoria = value.strip()
             else:
                 meta.avisos.append(f"CATEGORIA precisa ser um texto de até {MAX_CATEGORY} caracteres")
+    if meta.worker_obrigatorio and not meta.worker:
+        meta.worker_obrigatorio = False
+        meta.avisos.append("WORKER_OBRIGATORIO sem WORKER foi ignorado")
     if meta.parametros is not None and meta.aceita_args:
         meta.aceita_args = False
         meta.avisos.append("com PARAMETROS, ACEITA_ARGS é ignorado (os valores vão pelo stdin)")
