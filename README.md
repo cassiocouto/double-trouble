@@ -318,8 +318,10 @@ valor chega como `None` (ou `False`, se for booleano).
 - O que o comando imprimir volta pra quem chamou. O código de saída também.
 - **Devolver uma imagem ou arquivo** (um print, um PDF): escreva os bytes no
   caminho que está em `os.environ["RELAY_OUTPUT_FILE"]`. O arquivo volta pra
-  quem chamou. Na interface, uma imagem aparece na hora; pela linha de comando,
-  use `relay rodar <maq> <cmd> --salvar <pasta>`. O arquivo pode ter até 8 MiB.
+  quem chamou. Na interface, uma imagem aparece na hora, com **Salvar…** e
+  **Copiar imagem** (vai pra área de transferência, cole com Ctrl+V); pela linha
+  de comando, use `relay rodar <maq> <cmd> --salvar <pasta>`. O arquivo pode ter
+  até 8 MiB.
 - **Abrir um link ou arquivo** na tela da máquina: use `open_uri(url)` de
   `relay.command`. Quem abre é o próprio desktop, com o programa padrão.
   Funciona com o navegador que já estava aberto e com navegador em snap.

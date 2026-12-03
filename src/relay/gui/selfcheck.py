@@ -115,6 +115,7 @@ def run_checks(win) -> list[tuple[str, str | None]]:
             page._show_artifact(SAMPLE_PNG, True)
             page.image.zoom_btn.set_active(True)
             page.image.zoom_btn.set_active(False)
+            page.image._copy()  # põe a imagem na área de transferência
             page._show_artifact(b"%PDF-1.4 arquivo de exemplo", False)
 
         return check
@@ -126,6 +127,7 @@ def run_checks(win) -> list[tuple[str, str | None]]:
         page.crop._start, page.crop._cur = (1.0, 1.0), (40.0, 30.0)
         page.crop.crop_png()  # recorte (ou imagem inteira, se pequeno demais)
         page.crop.set_full_size(True)  # exercita o modo 100%
+        page._copy_image()  # print inteiro na área de transferência
         page.crop.set_full_size(False)
         page.mode_ask.set_active(True)
         page._mode_changed()
