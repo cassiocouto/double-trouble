@@ -455,6 +455,10 @@ def test_friendly_errors():
     assert friendly_error(ConnectionFailed("caiu"), "g15") == "Não deu pra falar com g15. caiu"
     assert "Confira o pareamento" in friendly_error(AuthError("x"), "g15")
     assert friendly_error(RemoteError("não existe"), "g15") == "g15 recusou: não existe"
+    # Formulário velho (o comando mudou do outro lado): a mensagem diz o que fazer.
+    stale = friendly_error(RemoteError("parâmetro desconhecido: 'atraso'", "parametro"), "g15")
+    assert stale.startswith("g15 recusou: parâmetro desconhecido: 'atraso'")
+    assert "recarregue a lista de comandos" in stale
     assert friendly_error(ValueError("x")).startswith("Erro inesperado")
 
 
