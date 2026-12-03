@@ -39,7 +39,13 @@ def friendly_error(exc: BaseException, machine: str = "") -> str:
     if isinstance(exc, ProtocolError):
         return str(exc)[:1].upper() + str(exc)[1:]
     if isinstance(exc, RemoteError):
-        return f"{who} recusou: {exc}"
+        msg = f"{who} recusou: {exc}"
+        if exc.code == "parametro":
+            # A interface já conferiu os valores com o esquema que ela tem. Se a outra
+            # máquina recusou mesmo assim, quase sempre o comando mudou lá (ex.: exemplo
+            # atualizado) e o formulário aberto aqui é o velho.
+            msg += f". Se o comando mudou em {who}, volte e recarregue a lista de comandos"
+        return msg
     if isinstance(exc, (ConfigError, ParamError, CommandError)):
         return str(exc)[:1].upper() + str(exc)[1:]
     if isinstance(exc, RelayError):
