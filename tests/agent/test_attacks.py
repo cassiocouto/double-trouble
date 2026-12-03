@@ -649,7 +649,8 @@ def test_inv9_disconnect_does_not_orphan(agent, tmp_path):
     pid = int(open(pidfile).read())
     assert alive(pid)
     assert wait_until(lambda: not alive(pid), timeout=20)
-    status = h.client().status(job)
+    # O neto morre um pouco antes de o job fechar: espera o fim em vez de olhar uma vez só.
+    status = h.client().status(job, follow=True)
     assert status.result["estado"] == "tempo_esgotado"
 
 
