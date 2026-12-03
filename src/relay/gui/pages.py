@@ -24,6 +24,7 @@ from .widgets import (  # noqa: E402
     ImageView,
     OutputView,
     button,
+    copy_image_to_clipboard,
     copy_to_clipboard,
     detox_button,
     label,
@@ -578,6 +579,10 @@ class CapturePage:
         self.zoom_btn.set_tooltip_text("Ver em 100% pra mirar num texto pequeno (rola pra ver tudo)")
         self.zoom_btn.connect("toggled", lambda b: self.crop.set_full_size(b.get_active()))
         img_head.append(self.zoom_btn)
+        self.copy_img_btn = button("Copiar imagem", "flat")
+        self.copy_img_btn.set_tooltip_text("Põe o print inteiro na área de transferência (cole com Ctrl+V)")
+        self.copy_img_btn.connect("clicked", lambda *_: self._copy_image())
+        img_head.append(self.copy_img_btn)
         self.img_head = img_head
         box.append(img_head)
 
@@ -866,6 +871,12 @@ class CapturePage:
             done,
             self.win.toast,
         )
+
+    def _copy_image(self) -> None:
+        if self.crop.png and copy_image_to_clipboard(self.page, self.crop.png):
+            self.win.toast("Print copiado. Cole com Ctrl+V")
+        else:
+            self.win.toast("Não consegui copiar o print")
 
     def _answer_changed(self, text: str) -> None:
         """A VM mudou a resposta: mostra na caixa e revela a seção quando tem algo."""

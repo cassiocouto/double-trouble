@@ -118,6 +118,22 @@ def copy_to_clipboard(widget: Gtk.Widget, text: str) -> None:
     widget.get_clipboard().set_content(Gdk.ContentProvider.new_for_value(value))
 
 
+def copy_image_to_clipboard(widget: Gtk.Widget, data: bytes) -> bool:
+    """Põe uma imagem (os bytes do PNG) na área de transferência. False se não deu.
+
+    A textura vem dos bytes, como no ImageView (ver CropView.set_image). O GTK
+    oferece ela em vários formatos (PNG, TIFF...), e o programa que colar escolhe.
+    O gdk_clipboard_set_texture não aparece no PyGObject, então vai como valor.
+    """
+    try:
+        texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data))
+    except GLib.Error:
+        return False
+    value = GObject.Value(Gdk.Texture, texture)
+    widget.get_clipboard().set_content(Gdk.ContentProvider.new_for_value(value))
+    return True
+
+
 def scrolled(child: Gtk.Widget, max_width: int = 720) -> Gtk.ScrolledWindow:
     clamp = Adw.Clamp()
     clamp.set_maximum_size(max_width)
@@ -344,6 +360,11 @@ class ImageView:
         self.zoom_btn.set_tooltip_text("Ver em 100% (rola pra ver tudo) ou caber na largura")
         self.zoom_btn.connect("toggled", self._toggle_zoom)
         head.append(self.zoom_btn)
+        self.copy_btn = button("Copiar imagem", "flat")
+        self.copy_btn.set_tooltip_text("Põe a imagem na área de transferência (cole com Ctrl+V)")
+        self.copy_btn.connect("clicked", self._copy)
+        self.copy_btn.set_visible(False)
+        head.append(self.copy_btn)
         save = button("Salvar…", "flat")
         save.connect("clicked", self._save)
         head.append(save)
@@ -377,6 +398,7 @@ class ImageView:
                 self.title.set_label("Imagem")
                 self.frame.set_visible(True)
                 self.zoom_btn.set_visible(True)
+                self.copy_btn.set_visible(True)
                 self.read_btn.set_visible(on_read is not None)
                 self._apply_zoom()
                 shown_image = True
@@ -385,6 +407,7 @@ class ImageView:
         if not shown_image:
             self.frame.set_visible(False)
             self.zoom_btn.set_visible(False)
+            self.copy_btn.set_visible(False)
             self.read_btn.set_visible(False)
             self.title.set_label("Arquivo")
             self.note.set_label(f"{len(data) // 1024} KiB · use Salvar pra guardar")
@@ -406,6 +429,12 @@ class ImageView:
             self.picture.set_valign(Gtk.Align.FILL)
             self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.note.set_label(f"{self.width}x{self.height} · {len(self.data) // 1024} KiB")
+
+    def _copy(self, *_) -> None:
+        if copy_image_to_clipboard(self.container, self.data):
+            self.win.toast("Imagem copiada. Cole com Ctrl+V")
+        else:
+            self.win.toast("Não consegui copiar a imagem")
 
     def _save(self, *_):
         dialog = Gtk.FileDialog()
@@ -509,6 +538,7 @@ class CropView:
     def __init__(self):
         _ensure_crop_css()
         self.pixbuf: GdkPixbuf.Pixbuf | None = None
+        self.png = b""
         self.iw = self.ih = 0
         self.full_size = False
         self._start: tuple[float, float] | None = None
@@ -562,6 +592,7 @@ class CropView:
 
     def set_image(self, data: bytes) -> None:
         self.pixbuf = pixbuf_from_png(data)  # guardado só pra recortar
+        self.png = data  # os bytes do print inteiro (pra copiar)
         self.iw, self.ih = self.pixbuf.get_width(), self.pixbuf.get_height()
         # A textura que aparece na tela vem dos bytes do PNG (igual ao ImageView,
         # que funciona), e NÃO de new_for_pixbuf: um pixbuf com rowstride "folgado"
