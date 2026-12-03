@@ -114,8 +114,8 @@ class PreferencesDialog:
         group.set_title("Autodigitar (tttttt)")
         group.set_description(
             "O botão 'Digitar' cifra o texto com esta senha (AES-256) e manda pro 'tttttt' "
-            "da outra máquina, que abre com a mesma senha. A velocidade (caracteres por "
-            "segundo) é só pra estimar quanto a digitação vai levar."
+            "da outra máquina, que abre com a mesma senha e digita imitando uma pessoa. "
+            "A velocidade e o preparo vão pro 'tttttt'."
         )
         try:
             cur = autotype.load_settings()
@@ -125,10 +125,16 @@ class PreferencesDialog:
         self._tttttt_pass.set_title("Senha do tttttt")
         self._tttttt_pass.set_text(cur.senha)
         group.add(self._tttttt_pass)
-        self._tttttt_cps = Adw.SpinRow.new_with_range(1, 200, 1)
-        self._tttttt_cps.set_title("Velocidade (caracteres por segundo)")
-        self._tttttt_cps.set_value(cur.cps)
-        group.add(self._tttttt_cps)
+        self._tttttt_wpm = Adw.SpinRow.new_with_range(autotype.MIN_WPM, autotype.MAX_WPM, 5)
+        self._tttttt_wpm.set_title("Velocidade (palavras por minuto)")
+        self._tttttt_wpm.set_subtitle("Mais baixo digita mais devagar. O 'tttttt' varia em torno disso.")
+        self._tttttt_wpm.set_value(cur.wpm)
+        group.add(self._tttttt_wpm)
+        self._tttttt_prep = Adw.SpinRow.new_with_range(autotype.MIN_PREP, autotype.MAX_PREP, 5)
+        self._tttttt_prep.set_title("Preparo antes de digitar (segundos)")
+        self._tttttt_prep.set_subtitle("Tempo pra posicionar o cursor na janela certa antes de começar.")
+        self._tttttt_prep.set_value(cur.prep)
+        group.add(self._tttttt_prep)
         save = button("Salvar", "pill", "suggested-action")
         save.set_halign(Gtk.Align.CENTER)
         save.set_margin_top(12)
@@ -187,9 +193,10 @@ class PreferencesDialog:
         from ..core import autotype
 
         senha = self._tttttt_pass.get_text()
-        cps = int(self._tttttt_cps.get_value())
+        wpm = int(self._tttttt_wpm.get_value())
+        prep = int(self._tttttt_prep.get_value())
         try:
-            autotype.save_settings(autotype.AutotypeSettings(senha=senha, cps=cps))
+            autotype.save_settings(autotype.AutotypeSettings(senha=senha, wpm=wpm, prep=prep))
         except Exception as e:
             self.toast(f"Não consegui salvar ({e})")
             return

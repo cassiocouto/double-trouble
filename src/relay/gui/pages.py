@@ -361,10 +361,14 @@ class RunPage:
             self.win.toast(f"o texto é grande demais (cifrado passa de {MAX_MULTILINE})")
             return None
         try:
-            atraso = int(values.get("atraso", 3))
+            prep = int(values.get("prep", autotype.DEFAULT_PREP))
         except (TypeError, ValueError):
-            atraso = 3
-        eta = autotype.estimate_seconds(len(str(texto)), atraso=atraso, cps=cfg.cps)
+            prep = autotype.DEFAULT_PREP
+        try:
+            wpm = int(values.get("wpm", autotype.DEFAULT_WPM))
+        except (TypeError, ValueError):
+            wpm = autotype.DEFAULT_WPM
+        eta = autotype.estimate_seconds(len(str(texto)), prep=prep, wpm=wpm)
         aviso = " (pode estourar o tempo, mande um bloco menor)" if eta > autotype.COMMAND_TIMEOUT - 30 else ""
         self.win.toast(f"vai digitar em uns {autotype.format_eta(eta)}{aviso}")
         return {**values, "texto": cifrado}
@@ -841,7 +845,7 @@ class CapturePage:
         if len(cifrado) > MAX_MULTILINE:
             self.win.toast(f"{what} ficou grande demais (cifrado passa de {MAX_MULTILINE})")
             return
-        eta = autotype.estimate_seconds(len(texto), atraso=3, cps=cfg.cps)
+        eta = autotype.estimate_seconds(len(texto), prep=cfg.prep, wpm=cfg.wpm)
         aviso = " (pode estourar o tempo, mande um texto menor)" if eta > autotype.COMMAND_TIMEOUT - 30 else ""
         self.win.toast(f"mandando pra {self.machine} digitar, uns {autotype.format_eta(eta)}{aviso}")
 
@@ -854,7 +858,13 @@ class CapturePage:
                 self.win.toast(f"não digitou: {msg[:140]}")
 
         self.win.service.run(
-            self.machine, "autodigitar", {"texto": cifrado}, None, lambda ev: None, done, self.win.toast
+            self.machine,
+            "autodigitar",
+            {"texto": cifrado, "prep": cfg.prep, "wpm": cfg.wpm},
+            None,
+            lambda ev: None,
+            done,
+            self.win.toast,
         )
 
     def _answer_changed(self, text: str) -> None:
