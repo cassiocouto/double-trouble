@@ -7,23 +7,27 @@ controlador, com a senha compartilhada. O comando só repassa o texto cifrado pr
 
 O 'tttttt' é um programa seu, instalado à parte nesta máquina e acessível no
 PATH. Ele lê no stdin o texto cifrado (base64, AES-256-CBC + PBKDF2), decifra com
-a senha dele e digita na janela em foco.
+a senha dele e digita na janela em foco, imitando uma pessoa (ritmo variável,
+respiros e pausas de releitura no fim das frases).
 
-Dica: use o 'atraso' pra ter tempo de clicar na janela certa antes de começar.
+O comando passa pro 'tttttt' o tempo de preparo ('prep', o --prep-time: segundos
+pra você posicionar o cursor na janela certa antes de começar) e a velocidade
+('wpm', o --wpm: palavras por minuto). A interface manda esses valores das
+Configurações; pela linha de comando dá pra escolher na mão.
 """
 
 import os
 import subprocess
 import sys
-import time
 
 from relay.command import params, user_path, which
 
 ICONE = "input-keyboard-symbolic"
 CATEGORIA = "Teclado"
-# Digitar um bloco grande leva tempo (o tttttt digita tecla por tecla, uns 10/s).
-# 1 hora é o teto do agente e cobre até o maior bloco que dá pra mandar; na
-# prática você nunca encosta. O limite existe só pra matar um tttttt travado.
+# Digitar um bloco grande leva tempo (o tttttt digita tecla por tecla e ainda
+# faz pausas humanas). 1 hora é o teto do agente e cobre até o maior bloco que
+# dá pra mandar; na prática você nunca encosta. O limite existe só pra matar um
+# tttttt travado.
 TIMEOUT = 3600
 PROGRAMA = "tttttt"
 
@@ -37,19 +41,29 @@ PARAMETROS = [
         "multilinha": True,
     },
     {
-        "nome": "atraso",
+        "nome": "prep",
         "tipo": "inteiro",
-        "rotulo": "Esperar antes de digitar (segundos)",
-        "ajuda": "Tempo pra você clicar na janela certa antes de começar.",
-        "min": 0,
-        "max": 30,
-        "padrao": 3,
+        "rotulo": "Preparo antes de digitar (segundos)",
+        "ajuda": "Tempo pra posicionar o cursor na janela certa antes de o tttttt começar.",
+        "min": 1,
+        "max": 600,
+        "padrao": 60,
+    },
+    {
+        "nome": "wpm",
+        "tipo": "inteiro",
+        "rotulo": "Velocidade (palavras por minuto)",
+        "ajuda": "Mais baixo digita mais devagar. O tttttt varia uns 20% em torno disso.",
+        "min": 20,
+        "max": 400,
+        "padrao": 110,
     },
 ]
 
 p = params()
 texto = p.get("texto", "")
-atraso = p.get("atraso", 3)
+prep = p.get("prep", 60)
+wpm = p.get("wpm", 110)
 
 if not texto.strip():
     sys.exit("não veio texto pra digitar")
@@ -60,15 +74,13 @@ prog = which(PROGRAMA)
 if prog is None:
     sys.exit(f"não achei o '{PROGRAMA}' (procurei no PATH, em ~/.local/bin, ~/bin, /usr/local/bin e no shell de login)")
 
-if atraso:
-    print(f"digitando em {atraso}s… clique na janela certa", flush=True)
-    time.sleep(atraso)
-
+# O próprio tttttt faz a contagem regressiva do preparo e as pausas humanas.
+cmd = [prog, "--prep-time", str(prep), "--wpm", str(wpm)]
 # Passa o PATH completo pro tttttt, caso ele precise de outros programas do usuário.
 env = {**os.environ, "PATH": user_path()}
-prazo = max(5, TIMEOUT - atraso - 5)
+prazo = max(5, TIMEOUT - 5)
 try:
-    r = subprocess.run([prog], input=texto, text=True, capture_output=True, timeout=prazo, env=env)
+    r = subprocess.run(cmd, input=texto, text=True, capture_output=True, timeout=prazo, env=env)
 except (OSError, subprocess.TimeoutExpired) as e:
     sys.exit(f"não consegui rodar o {PROGRAMA} ({e})")
 
@@ -76,4 +88,4 @@ if r.returncode != 0:
     detalhe = (r.stderr or r.stdout or "sem detalhe").strip().splitlines()
     sys.exit(f"o {PROGRAMA} falhou: {detalhe[-1] if detalhe else 'código ' + str(r.returncode)}")
 
-print(f"entreguei o texto cifrado pro {PROGRAMA} digitar")
+print(f"entreguei o texto cifrado pro {PROGRAMA} digitar (preparo {prep}s, {wpm} wpm)")

@@ -13,31 +13,47 @@ from relay.core.errors import RelayError
 
 def test_save_and_load_settings(tmp_path):
     p = tmp_path / "tttttt.json"
-    autotype.save_settings(autotype.AutotypeSettings(senha="segredo 123", cps=30), path=p)
+    autotype.save_settings(autotype.AutotypeSettings(senha="segredo 123", wpm=90, prep=45), path=p)
     loaded = autotype.load_settings(path=p)
     assert loaded.senha == "segredo 123"
-    assert loaded.cps == 30
+    assert loaded.wpm == 90
+    assert loaded.prep == 45
     assert oct(p.stat().st_mode & 0o777) == "0o600"
 
 
 def test_load_settings_absent_is_default(tmp_path):
     s = autotype.load_settings(path=tmp_path / "nao-existe.json")
     assert s.senha == ""
-    assert s.cps == autotype.DEFAULT_CPS
+    assert s.wpm == autotype.DEFAULT_WPM
+    assert s.prep == autotype.DEFAULT_PREP
 
 
-def test_bad_cps_falls_back_to_default(tmp_path):
+def test_bad_wpm_and_prep_fall_back_to_default(tmp_path):
     p = tmp_path / "tttttt.json"
-    p.write_text('{"senha": "x", "cps": 0}')
+    p.write_text('{"senha": "x", "wpm": 0, "prep": 99999}')
     p.chmod(0o600)
-    assert autotype.load_settings(path=p).cps == autotype.DEFAULT_CPS
+    s = autotype.load_settings(path=p)
+    assert s.wpm == autotype.DEFAULT_WPM
+    assert s.prep == autotype.DEFAULT_PREP
+
+
+def test_old_cps_config_migrates_to_wpm(tmp_path):
+    # config antigo guardava 'cps' (caracteres por segundo). 12 cps = 12*60/5 = 144 wpm
+    p = tmp_path / "tttttt.json"
+    p.write_text('{"senha": "x", "cps": 12}')
+    p.chmod(0o600)
+    s = autotype.load_settings(path=p)
+    assert s.wpm == round(12 * 60 / autotype.CHARS_PER_WORD)
+    assert s.prep == autotype.DEFAULT_PREP
 
 
 def test_estimate_seconds():
-    # 120 caracteres a 12/s = 10s, mais 3s de espera = 13s
-    assert autotype.estimate_seconds(120, atraso=3, cps=12) == 13
-    assert autotype.estimate_seconds(0, atraso=5, cps=12) == 5
-    assert autotype.estimate_seconds(100, atraso=0, cps=0) == round(100 / autotype.DEFAULT_CPS)
+    # 60 wpm = 5 caracteres por segundo. 100 caracteres = 20s, mais 10s de preparo = 30s
+    assert autotype.estimate_seconds(100, prep=10, wpm=60) == 30
+    assert autotype.estimate_seconds(0, prep=5, wpm=60) == 5
+    # wpm inválido (0) cai no padrão
+    cps_padrao = autotype.DEFAULT_WPM * autotype.CHARS_PER_WORD / 60
+    assert autotype.estimate_seconds(100, prep=0, wpm=0) == round(100 / cps_padrao)
 
 
 def test_format_eta():

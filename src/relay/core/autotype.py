@@ -37,13 +37,22 @@ OPENSSL_ENCRYPT = [
     "-salt", "-a", "-A", "-pass", f"env:{PASS_ENV}",
 ]  # fmt: skip
 TIMEOUT = 30
-DEFAULT_CPS = 12  # caracteres por segundo que o tttttt digita (dá pra ajustar nas Configurações)
+# A velocidade e o preparo vão pro tttttt (--wpm e --prep-time). WPM é palavras
+# por minuto (1 palavra = 5 caracteres). O tttttt usa 150 de padrão; aqui começa
+# um pouco mais devagar. O preparo é o tempo pra posicionar o cursor na outra
+# máquina antes de a digitação começar.
+CHARS_PER_WORD = 5
+DEFAULT_WPM = 110
+DEFAULT_PREP = 60  # um minuto, como pediram
+MIN_WPM, MAX_WPM = 20, 400
+MIN_PREP, MAX_PREP = 1, 600
 
 
 @dataclass
 class AutotypeSettings:
     senha: str = ""
-    cps: int = DEFAULT_CPS
+    wpm: int = DEFAULT_WPM  # velocidade (palavras por minuto) passada pro tttttt
+    prep: int = DEFAULT_PREP  # segundos pra posicionar o cursor antes de digitar
 
 
 def settings_path() -> Path:
@@ -60,16 +69,26 @@ def load_settings(path: Path | None = None) -> AutotypeSettings:
     senha = data.get("senha", "")
     if not isinstance(senha, str):
         raise ConfigError("a senha do tttttt precisa ser texto")
-    cps = data.get("cps", DEFAULT_CPS)
-    if not isinstance(cps, int) or isinstance(cps, bool) or cps < 1:
-        cps = DEFAULT_CPS
-    return AutotypeSettings(senha=senha, cps=cps)
+    wpm = data.get("wpm")
+    if wpm is None and "cps" in data:  # migra o config antigo (cps -> wpm)
+        cps = data.get("cps")
+        wpm = round(cps * 60 / CHARS_PER_WORD) if _ok_int(cps) else DEFAULT_WPM
+    if not _ok_int(wpm) or not MIN_WPM <= wpm <= MAX_WPM:
+        wpm = DEFAULT_WPM
+    prep = data.get("prep", DEFAULT_PREP)
+    if not _ok_int(prep) or not MIN_PREP <= prep <= MAX_PREP:
+        prep = DEFAULT_PREP
+    return AutotypeSettings(senha=senha, wpm=wpm, prep=prep)
+
+
+def _ok_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
 
 
 def save_settings(s: AutotypeSettings, path: Path | None = None) -> None:
     path = path or settings_path()
     paths.ensure_private_dir(path.parent)
-    write_private(path, json.dumps({"senha": s.senha, "cps": s.cps}) + "\n", mode=0o600)
+    write_private(path, json.dumps({"senha": s.senha, "wpm": s.wpm, "prep": s.prep}) + "\n", mode=0o600)
 
 
 # Igual ao TIMEOUT do comando autodigitar (o teto do agente): serve pra avisar se
@@ -77,10 +96,15 @@ def save_settings(s: AutotypeSettings, path: Path | None = None) -> None:
 COMMAND_TIMEOUT = 3600
 
 
-def estimate_seconds(n_chars: int, atraso: int = 0, cps: int = DEFAULT_CPS) -> int:
-    """Quanto o tttttt deve levar pra digitar: a espera mais os caracteres pela velocidade."""
-    cps = cps if cps and cps > 0 else DEFAULT_CPS
-    return int(atraso) + round(max(0, n_chars) / cps)
+def estimate_seconds(n_chars: int, prep: int = 0, wpm: int = DEFAULT_WPM) -> int:
+    """Estimativa grosseira: o preparo mais os caracteres pela velocidade.
+
+    É um piso. O tttttt ainda soma as pausas humanas (respiros, releitura), que
+    não dá pra prever aqui, então a digitação de verdade leva um pouco mais.
+    """
+    wpm = wpm if wpm and wpm > 0 else DEFAULT_WPM
+    cps = wpm * CHARS_PER_WORD / 60
+    return int(prep) + round(max(0, n_chars) / cps)
 
 
 def format_eta(seconds: int) -> str:
