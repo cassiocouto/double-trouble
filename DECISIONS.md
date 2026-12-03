@@ -863,3 +863,16 @@ No Relay o botão age em caixa qualquer, muita vez texto de OCR com quebras de
 propósito ou lista, então essas duas (`default_on=False`) estragariam o layout e
 ficam de fora do conjunto padrão. As que tiram "tell" (travessão, clichê, hype,
 etc.) continuam ligadas. Dá pra ligar as duas passando `rules=` na chamada.
+
+**D119. O `tttttt` espera um minuto, digita mais devagar e faz pausas de leitura.**
+O Relay não mandava nenhuma opção pro `tttttt`, então o preparo e a velocidade
+ficavam nos padrões dele (15s e 150 wpm). Agora o `autotype`/`autodigitar` passam
+`--prep-time` (preparo, padrão 60s = um minuto, pra posicionar o cursor na janela
+certa) e `--wpm` (velocidade, padrão 110, mais devagar que os 150). As pausas de
+releitura "a cada 2-4 frases" já são do próprio `tttttt` (no fim de frase e de
+parágrafo ele tem chance de parar 0,8 a 9s pra reler); digitar mais devagar faz
+essas pausas aparecerem mais. Trocamos o antigo `cps` (caracteres por segundo)
+por `wpm` nas Configurações e no `tttttt.json`, migrando sozinho o config velho
+(`wpm = round(cps*60/5)`, 5 caracteres por palavra). O `atraso`/sleep do lado do
+Relay saiu, porque a contagem regressiva é do `tttttt`. Preparo e velocidade são
+configuráveis nas Configurações e no formulário do comando.
