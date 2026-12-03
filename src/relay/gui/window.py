@@ -17,6 +17,7 @@ from ..core import paths  # noqa: E402
 from .history import Entry, HistoryStore  # noqa: E402
 
 DEFAULT_SIZE = (1040, 860)
+from . import sounds  # noqa: E402
 from .pages import CommandsPage, HistoryEntryPage, HistoryPage, MachinesPage, RunPage  # noqa: E402
 from .services import ControllerService  # noqa: E402
 from .viewmodels import (  # noqa: E402
@@ -121,6 +122,7 @@ class MainWindow(Adw.ApplicationWindow):
             notifier=self.notify_desktop,
             is_focused=self.is_active,
             previous_values=previous,
+            on_finished=self.autotype_finished if command.get("nome") == "autodigitar" else None,
         )
         vm.changed.connect(lambda: self.history_vm.reload() if vm.state in (RunVM.DONE, RunVM.FAILED) else None)
         self._push(RunPage(self, vm))
@@ -200,6 +202,28 @@ class MainWindow(Adw.ApplicationWindow):
     # -- avisos -------------------------------------------------------------
     def toast(self, msg: str) -> None:
         self.toasts.add_toast(toast(msg))
+
+    def autotype_finished(self, state: str | None) -> None:
+        """O autodigitar acabou na outra máquina: toca um som aqui (se estiver ligado)."""
+        from ..core import autotype
+
+        try:
+            enabled = autotype.load_settings().som
+        except Exception:  # config quebrado: avisa do mesmo jeito
+            enabled = True
+        event = sounds.event_for(state) if enabled else None
+        if event:
+            self.play_event(event)
+
+    def play_event(self, event: str) -> None:
+        """Toca o som (sem travar a tela). Sem som instalado, bipa."""
+        display = self.get_display()
+
+        def beep() -> bool:
+            display.beep()
+            return False  # roda uma vez só
+
+        sounds.play(event, lambda: GLib.idle_add(beep))
 
     def notify_desktop(self, title: str, body: str) -> None:
         n = Gio.Notification.new(title)

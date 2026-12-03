@@ -198,6 +198,9 @@ def run_checks(win) -> list[tuple[str, str | None]]:
         n.set_body("corpo")
         n.set_default_action("app.mostrar")
         Gdk.ContentProvider.new_for_value(GObject.Value(GObject.TYPE_STRING, "x"))
+        # Som do autodigitar: cancelado não toca nada (os outros tocam de verdade,
+        # então ficam de fora da checagem).
+        win.autotype_finished("cancelado")
         assert hasattr(win.get_clipboard(), "set_content")
 
     step("tela de máquinas", machines)

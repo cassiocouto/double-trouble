@@ -912,3 +912,12 @@ biblioteca. As libs agora são carregadas pelo soname (`libX11.so.6`,
 `libXfixes.so.3`), que o `dlopen` acha sem abrir nada, e o worker carrega tudo
 na hora que sobe. O mesmo valia pro backend XTEST do tttttt (corrigido lá). Um
 teste nos dois repositórios impede o `find_library` de voltar.
+
+**D124. Som de fim do autodigitar toca na interface, pelo programa de áudio do sistema.**
+Quando o autodigitar termina, a interface toca um som (terminou bem, deu problema;
+cancelado não toca). Toca na máquina da interface, nunca na que digita, pra não
+mexer no ambiente testado. O primeiro jeito foi o `GtkMediaFile`, dentro do
+processo, mas sem o plugin `playbin` do GStreamer o GTK aborta o programa
+inteiro (vimos isso no container). Agora quem toca é o `pw-play`/`paplay`
+(ou `canberra-gtk-play`, `aplay`) numa thread, e se faltar tudo a janela só
+bipa. Liga e desliga em Configurações → Autodigitar, com botão de testar.

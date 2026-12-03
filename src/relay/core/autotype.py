@@ -53,6 +53,7 @@ class AutotypeSettings:
     senha: str = ""
     wpm: int = DEFAULT_WPM  # velocidade (palavras por minuto) passada pro tttttt
     prep: int = DEFAULT_PREP  # segundos pra posicionar o cursor antes de digitar
+    som: bool = True  # tocar um som NESTA máquina quando a outra terminar de digitar
 
 
 def settings_path() -> Path:
@@ -78,7 +79,10 @@ def load_settings(path: Path | None = None) -> AutotypeSettings:
     prep = data.get("prep", DEFAULT_PREP)
     if not _ok_int(prep) or not MIN_PREP <= prep <= MAX_PREP:
         prep = DEFAULT_PREP
-    return AutotypeSettings(senha=senha, wpm=wpm, prep=prep)
+    som = data.get("som", True)
+    if not isinstance(som, bool):
+        som = True
+    return AutotypeSettings(senha=senha, wpm=wpm, prep=prep, som=som)
 
 
 def _ok_int(v: object) -> bool:
@@ -88,7 +92,8 @@ def _ok_int(v: object) -> bool:
 def save_settings(s: AutotypeSettings, path: Path | None = None) -> None:
     path = path or settings_path()
     paths.ensure_private_dir(path.parent)
-    write_private(path, json.dumps({"senha": s.senha, "wpm": s.wpm, "prep": s.prep}) + "\n", mode=0o600)
+    data = {"senha": s.senha, "wpm": s.wpm, "prep": s.prep, "som": s.som}
+    write_private(path, json.dumps(data) + "\n", mode=0o600)
 
 
 # Igual ao TIMEOUT do comando autodigitar (o teto do agente): serve pra avisar se
