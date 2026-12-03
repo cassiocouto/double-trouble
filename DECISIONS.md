@@ -876,3 +876,39 @@ por `wpm` nas Configurações e no `tttttt.json`, migrando sozinho o config velh
 (`wpm = round(cps*60/5)`, 5 caracteres por palavra). O `atraso`/sleep do lado do
 Relay saiu, porque a contagem regressiva é do `tttttt`. Preparo e velocidade são
 configuráveis nas Configurações e no formulário do comando.
+
+**D120. Workers: o comando pode ser atendido por um programa que já está de pé.**
+Pra testar e automatizar a G15 sem mexer na lista de processos, o `screenshot` e
+o `autodigitar` não podem abrir `python`, `scrot` e `tttttt` a cada pedido. Um
+comando declara `WORKER = "nome"` e o agente, depois de todas as checagens,
+manda os parâmetros validados pro socket `$XDG_RUNTIME_DIR/relay/<nome>.sock` e
+repassa saída, código e imagem. O protocolo é linha JSON, um pedido por conexão,
+e fechar a conexão cancela (regra 12 no `docs/SEGURANCA.md`). O arquivo do
+comando continua sendo a fonte da verdade (nome, parâmetros, permissões), e o
+worker é só outro jeito de executar.
+
+**D121. Sem worker, o comando roda do jeito antigo, mas com aviso.**
+Recusa, worker fora do ar ou sem resposta em 5 s fazem o agente abrir o
+processo como sempre, com `aviso: o worker 'x' ... (abre processo)` no stderr.
+Falhar calado seria pior (você acharia que está limpo). Quem prefere falhar a
+abrir processo põe `WORKER_OBRIGATORIO = True`. Um worker ocupado responde
+"aceito" e termina com erro em vez de recusar, pra não virar dois trabalhos em
+paralelo (o tttttt digitando e o processo antigo digitando junto).
+
+**D122. Print pela libX11 via ctypes, decidido antes de aceitar.**
+O worker de print faz o que o scrot faz por dentro (`XGetImage` na janela raiz
+e `XFixesGetCursorImage` pro cursor) e monta o PNG com `zlib`. A libX11 é do
+sistema, como o scrot era, então a regra "só biblioteca padrão e PyGObject"
+continua valendo pro código Python. Ele tira e codifica o print ANTES de dizer
+"aceito": qualquer falha (Wayland, sem DISPLAY, formato de tela estranho,
+imagem grande demais) vira recusa, e o comando ainda tenta com as ferramentas
+dele. Ferramenta escolhida na mão também é recusa, porque aí quem manda é o
+comando. PNG com filtro 0: 1080p sai em uns 0,1 s em Python puro.
+
+**D123. Nada de `ctypes.util.find_library`.**
+Medindo os processos novos durante um print pelo worker apareceram dois
+`/sbin/ldconfig -p`: o `find_library` abre esse processo escondido pra achar a
+biblioteca. As libs agora são carregadas pelo soname (`libX11.so.6`,
+`libXfixes.so.3`), que o `dlopen` acha sem abrir nada, e o worker carrega tudo
+na hora que sobe. O mesmo valia pro backend XTEST do tttttt (corrigido lá). Um
+teste nos dois repositórios impede o `find_library` de voltar.

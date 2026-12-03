@@ -186,6 +186,44 @@ Em vez de "Ler o texto", dá pra escolher **Perguntar ao Claude** e digitar uma
 pergunta sobre o recorte. O modelo padrão é o `claude-opus-5-5`; dá pra trocar
 por um mais barato nas Configurações. Cada leitura é uma chamada paga à API.
 
+### Sem abrir processo (workers)
+
+Quando você está testando ou automatizando a outra máquina, um processo novo
+atrapalha: aparece no `ps`, no monitor do sistema e nos logs. Por isso o
+`screenshot` e o `autodigitar` podem ser atendidos por um **worker**, um
+programa que já está de pé e só espera o pedido. Aí o agente não roda o arquivo
+do comando, nem o `scrot`, nem um `tttttt` novo. Nada aparece na lista.
+
+Na máquina que executa (a G15, em X11):
+
+1. **Print.** O `install.sh` já instala o serviço `relay-print`, que liga
+   sozinho junto com a sessão gráfica. Confira se está de pé:
+
+   ```bash
+   relay worker status
+   ```
+
+2. **Digitação.** Deixe o `tttttt` escutando. Primeiro a senha, a mesma de
+   **Configurações → Autodigitar (tttttt)**:
+
+   ```bash
+   tttttt --definir-senha
+   ```
+
+   Depois, no repositório do autotyper, instale o serviço dele:
+
+   ```bash
+   python3 make_executable.py --install --servico
+   ```
+
+Se o worker não estiver de pé, o comando roda do jeito antigo e a saída avisa,
+por exemplo `aviso: o worker 'print' não está de pé, então rodei do jeito
+antigo (abre processo)`. Se você prefere que dê erro em vez de abrir processo,
+ponha `WORKER_OBRIGATORIO = True` no arquivo do comando.
+
+O worker de print só funciona no X11. No Wayland, ou escolhendo uma ferramenta
+na mão no `screenshot`, o comando roda do jeito antigo.
+
 ---
 
 ## Criar um comando novo
@@ -248,6 +286,8 @@ ser um valor escrito direto (nada de conta ou função).
 | `ICONE = "nome-symbolic"` | Ícone do tema, mostrado na interface. | um ícone genérico |
 | `CATEGORIA = "Som"` | Agrupa os comandos na interface. | "Outros" |
 | `ACEITA_ARGS = True` | Jeito antigo: aceita argumentos soltos no `sys.argv`. | `False` |
+| `WORKER = "print"` | Se esse worker estiver de pé, ele faz o trabalho e nenhum processo abre (veja "Sem abrir processo"). | nenhum |
+| `WORKER_OBRIGATORIO = True` | Sem o worker, recusa em vez de rodar o arquivo. | `False` |
 
 ### Parâmetros
 
@@ -313,6 +353,10 @@ E o estado do serviço:
 ```bash
 systemctl --user status relay-agent
 ```
+
+**"aviso: o worker ... (abre processo)".** O worker não estava de pé, então
+o comando rodou do jeito antigo. Veja qual está fora com `relay worker status`
+e os logs com `journalctl --user -u relay-print -f` (ou `-u tttttt-escuta`).
 
 **"esperando o Tailscale subir".** O agente escuta no IP do Tailscale. Ele
 espera sozinho, mas confira:

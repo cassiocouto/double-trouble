@@ -1,7 +1,7 @@
 """Worker de print: PNG, conversão de pixels, cursor e o que ele aceita ou recusa.
 
 Nada aqui fala com um X de verdade: a captura é trocada por uma falsa. A
-captura real é conferida à mão num Xvfb (ver DECISIONS.md, D121).
+captura real foi conferida à mão num Xvfb (DECISIONS.md, D122 e D123).
 """
 
 from __future__ import annotations
