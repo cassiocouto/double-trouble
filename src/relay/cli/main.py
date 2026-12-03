@@ -191,6 +191,9 @@ def _extras(c: dict) -> list[str]:
         extras.append("pede confirmação")
     if c.get("timeout") not in (None, commands.DEFAULT_TIMEOUT):
         extras.append(f"limite {c['timeout']:g} s")
+    if isinstance(c.get("worker"), str) and c["worker"]:
+        only = " (só por ele)" if c.get("worker_obrigatorio") else ""
+        extras.append(f"worker {c['worker']}{only}")
     return extras
 
 
@@ -223,6 +226,32 @@ def cmd_listar(a) -> None:
 def cmd_comandos(a) -> None:
     """Lista os comandos DESTA máquina lendo a pasta direto, sem rede."""
     print_command_list(f"esta máquina ({paths.commands_dir()})", commands.list_commands())
+
+
+KNOWN_WORKERS = ("print", "tttttt")
+
+
+def cmd_worker_print(a) -> None:
+    from ..workers import printer
+
+    raise Exit(printer.serve())
+
+
+def cmd_worker_status(a) -> None:
+    """Quais workers estão de pé nesta máquina e quais comandos usam cada um."""
+    from ..core import worker as workers
+
+    users: dict[str, list[str]] = {}
+    for c in commands.list_commands():
+        if isinstance(c.get("worker"), str) and c["worker"]:
+            users.setdefault(c["worker"], []).append(c["nome"])
+    names = tuple(sorted(set(KNOWN_WORKERS) | set(users)))
+    width = max(len(n) for n in names)
+    say("workers desta máquina")
+    for name, state in workers.status(names).items():
+        used = ", ".join(users.get(name, [])) or "nenhum comando usa"
+        say(f"  {name:<{width}}  {state}  (comandos: {used})")
+    say(f"\nsockets em {workers.socket_dir()}")
 
 
 def build_params(meta: dict, pairs: list[str], positional: list[str]) -> dict:
@@ -718,6 +747,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tempo", type=float, default=120, help="segundos que o código vale (padrão 120)")
     s.add_argument("--escutar", help="IP pra escutar o pareamento, se não for o do Tailscale")
     s.set_defaults(func=cmd_parear)
+
+    s = sub.add_parser("worker", help="programas de pé que fazem o trabalho sem abrir processo")
+    wsub = s.add_subparsers(dest="sub", required=True)
+    m = wsub.add_parser("print", help="sobe o worker de print do X11 (o serviço relay-print usa isto)")
+    m.set_defaults(func=cmd_worker_print)
+    m = wsub.add_parser("status", help="mostra quais workers estão de pé")
+    m.set_defaults(func=cmd_worker_status)
 
     s = sub.add_parser("exemplos", help="cria (ou atualiza) os comandos de exemplo nesta máquina")
     s.add_argument("--atualizar", action="store_true", help="troca os existentes (os atuais viram .bak)")

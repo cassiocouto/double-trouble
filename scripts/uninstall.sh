@@ -32,7 +32,11 @@ if systemctl --user cat relay-agent.service >/dev/null 2>&1; then
   systemctl --user disable --now relay-agent.service >/dev/null 2>&1 || true
   say "agente parado e desabilitado"
 fi
-rm -f "$HOME/.config/systemd/user/relay-agent.service"
+if systemctl --user cat relay-print.service >/dev/null 2>&1; then
+  systemctl --user disable --now relay-print.service >/dev/null 2>&1 || true
+  say "worker de print parado e desabilitado"
+fi
+rm -f "$HOME/.config/systemd/user/relay-agent.service" "$HOME/.config/systemd/user/relay-print.service"
 systemctl --user daemon-reload >/dev/null 2>&1 || true
 
 for exe in relay relay-agent relay-gui; do

@@ -14,6 +14,12 @@ O comando passa pro 'tttttt' o tempo de preparo ('prep', o --prep-time: segundos
 pra você posicionar o cursor na janela certa antes de começar) e a velocidade
 ('wpm', o --wpm: palavras por minuto). A interface manda esses valores das
 Configurações; pela linha de comando dá pra escolher na mão.
+
+Sem abrir processo: com o 'tttttt --escutar' de pé (o serviço tttttt-escuta), o
+agente nem roda este arquivo. Ele entrega o texto cifrado pro tttttt que já está
+rodando, e nenhum processo novo aparece na máquina. Sem ele, este arquivo roda
+como sempre (e o agente avisa no stderr). Pra nunca abrir processo, ponha
+WORKER_OBRIGATORIO = True.
 """
 
 import os
@@ -30,6 +36,7 @@ CATEGORIA = "Teclado"
 # tttttt travado.
 TIMEOUT = 3600
 PROGRAMA = "tttttt"
+WORKER = "tttttt"
 
 PARAMETROS = [
     {
