@@ -16,6 +16,12 @@ Depende da sessão gráfica:
     programas de fora (a API do shell responde "Screenshot is not allowed").
     Pra print silencioso, use a sessão "Ubuntu on Xorg" na tela de login.
     No KDE em Wayland, o spectacle funciona; em wlroots (sway), o grim.
+
+Sem abrir processo: com o worker de print de pé (serviço relay-print, X11), o
+agente nem roda este arquivo. Ele pede o print pro worker, que tira a imagem
+direto da libX11, e nenhum processo novo aparece na máquina. Com ferramenta
+escolhida na mão, ou sem o worker, este arquivo roda como sempre (e o agente
+avisa no stderr). Pra nunca abrir processo, ponha WORKER_OBRIGATORIO = True.
 """
 
 import os
@@ -30,6 +36,7 @@ from relay.command import params
 ICONE = "applets-screenshooter-symbolic"
 CATEGORIA = "Tela"
 TIMEOUT = 20
+WORKER = "print"
 # Tem que bater com relay.core.screenshot.TOOLS (um teste confere). O primeiro,
 # 'automático', deixa o comando escolher sozinho.
 PARAMETROS = [

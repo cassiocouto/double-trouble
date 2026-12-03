@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..core import commands, protocol
+from ..core import worker as workers
 from ..core.config import Config, ConfigSource, ControllerEntry
 from ..core.errors import AuthError, CommandError, ParamError, ProtocolError, RelayError
 from ..core.media import ARTIFACT_CHUNK
@@ -406,20 +407,55 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
                     return out.error(f"'{name}' não declara PARAMETROS", "parametro")
                 if args and not meta.aceita_args:
                     return out.error(f"'{name}' não aceita argumentos (ponha ACEITA_ARGS = True no arquivo)", "args")
-            # Pasta temporária onde o comando pode escrever uma imagem/PDF que
-            # volta pro controlador. O job a apaga quando termina.
-            art_dir = tempfile.mkdtemp(prefix="relay-saida-")
-            art_file = str(Path(art_dir) / "saida")
-            spec = build_spec(resolved, args, entry.name, meta.timeout, stdin_data=stdin_data, output_file=art_file)
             shown = _redact(meta.parametros, clean_params)  # o job guarda só a versão pra log
-            try:
-                job = self.jobs.start(entry.name, name, spec, shown, args, artifact_file=art_file, artifact_dir=art_dir)
-            except Busy as e:
-                _cleanup(art_dir)
-                return out.error(str(e), "ocupado")
+            job: Job | None = None
+            note = None
+            if meta.worker:
+                # Worker de pé: ele faz o trabalho e nenhum processo é aberto (regra 12).
+                if not self.jobs.has_room():
+                    return out.error(
+                        f"já tem {self.jobs.max_parallel} comandos rodando, tente de novo daqui a pouco", "ocupado"
+                    )
+                conn, why = workers.open_job(meta.worker, name, clean_params, args, entry.name)
+                if conn is not None:
+                    try:
+                        job = self.jobs.start_worker(entry.name, name, conn, meta.timeout, shown, args, meta.worker)
+                    except Busy as e:
+                        conn.close()
+                        return out.error(str(e), "ocupado")
+                elif meta.worker_obrigatorio:
+                    log(f"{entry.name}@{ip} pediu '{name}', mas o worker '{meta.worker}' {why}")
+                    self.audit_event(
+                        "recusado", ip, de=entry.name, comando=name, detalhe=f"worker {meta.worker}: {why}"
+                    )
+                    return out.error(f"o worker '{meta.worker}' {why}, e '{name}' só roda por ele", "worker")
+                else:
+                    log(f"worker '{meta.worker}' {why}: '{name}' vai rodar como processo")
+                    note = f"aviso: o worker '{meta.worker}' {why}, então rodei do jeito antigo (abre processo)\n"
+            if job is None:
+                # Pasta temporária onde o comando pode escrever uma imagem/PDF que
+                # volta pro controlador. O job a apaga quando termina.
+                art_dir = tempfile.mkdtemp(prefix="relay-saida-")
+                art_file = str(Path(art_dir) / "saida")
+                spec = build_spec(resolved, args, entry.name, meta.timeout, stdin_data=stdin_data, output_file=art_file)
+                try:
+                    job = self.jobs.start(
+                        entry.name,
+                        name,
+                        spec,
+                        shown,
+                        args,
+                        artifact_file=art_file,
+                        artifact_dir=art_dir,
+                        prelude=note,
+                    )
+                except Busy as e:
+                    _cleanup(art_dir)
+                    return out.error(str(e), "ocupado")
         finally:
             resolved.close()
-        log(f"{entry.name}@{ip} rodando {name} (job {job.id})")
+        via = f"worker {job.worker}" if job.worker else "processo"
+        log(f"{entry.name}@{ip} rodando {name} (job {job.id}, {via})")
         self.audit_event(
             "rodar",
             ip,
@@ -428,6 +464,7 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
             job=job.id,
             parametros=shown,
             args=[a[:200] for a in args],
+            via=via,
         )
         out.send("aceito", fim=not follow, job=job.id, comando=name, timeout=meta.timeout)
         if follow:

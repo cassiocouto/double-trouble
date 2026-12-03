@@ -11,6 +11,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO / "data" / "relay-agent.service.in"
+PRINT_TEMPLATE = REPO / "data" / "relay-print.service.in"
 
 
 def render(tmp_path: Path) -> Path:
@@ -69,3 +70,35 @@ def test_systemd_analyze_security(tmp_path):
         "KeyringMode=",
     ):
         assert name in passed, f"{name} devia passar\n{sec.stdout}"
+
+
+def test_print_worker_unit_follows_the_graphical_session():
+    lines = PRINT_TEMPLATE.read_text().splitlines()
+    for line in (
+        "ExecStart=@VENV@/bin/relay worker print",
+        "PartOf=graphical-session.target",
+        "After=graphical-session.target",
+        "WantedBy=graphical-session.target",
+        "Restart=on-failure",
+        "NoNewPrivileges=yes",
+        "UMask=0077",
+        # Só socket unix: o do X e o dele. Nada de rede.
+        "RestrictAddressFamilies=AF_UNIX",
+    ):
+        assert line in lines, line
+    for bad in ("User=", "PrivateNetwork="):  # PrivateNetwork esconderia o socket abstrato do X
+        assert not any(line.startswith(bad) for line in lines), bad
+
+
+@pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="sem systemd-analyze")
+def test_print_worker_unit_verifies(tmp_path):
+    unit = tmp_path / "relay-print.service"
+    text = PRINT_TEMPLATE.read_text().replace("@VENV@", "/usr").replace("@REPO@", str(REPO))
+    unit.write_text(text.replace("ExecStart=/usr/bin/relay worker print", "ExecStart=/usr/bin/true"))
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700)
+    env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime)}
+    verify = subprocess.run(
+        ["systemd-analyze", "--user", "verify", str(unit)], capture_output=True, text=True, env=env, cwd=tmp_path
+    )
+    assert "Unknown key" not in verify.stderr and "Invalid" not in verify.stderr, verify.stderr

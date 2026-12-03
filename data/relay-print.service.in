@@ -1,0 +1,39 @@
+# Unit de usuário do worker de print do relay. O scripts/install.sh troca @VENV@ e @REPO@.
+# Instalado em ~/.config/systemd/user/relay-print.service
+#
+# Fica de pé junto com a sessão gráfica e tira o print do X11 quando o agente
+# pede, sem abrir processo nenhum (nem o comando, nem o scrot). Se ele não
+# estiver de pé, o comando screenshot roda do jeito antigo, com um aviso.
+
+[Unit]
+Description=Relay, worker de print (X11, sem abrir processo)
+Documentation=file://@REPO@/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+ExecStart=@VENV@/bin/relay worker print
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+
+# Mesmo endurecimento do agente (D30). Só precisa de socket unix: o do X e o
+# dele mesmo. Sem rede.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=graphical-session.target

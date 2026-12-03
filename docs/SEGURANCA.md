@@ -29,7 +29,7 @@ O Tailscale é a primeira camada: só máquinas do seu tailnet chegam na porta,
 e o tráfego vai cifrado pelo WireGuard. O relay **não confia** só nisso. Ele
 assume que um dispositivo do tailnet pode ser hostil.
 
-## As 11 regras e como cada uma é garantida
+## As 12 regras e como cada uma é garantida
 
 **1. Só arquivos da pasta de comandos.**
 Não existe ação de "rodar código", nem shell, nem comando digitado. O nome
@@ -119,6 +119,28 @@ forja uma linha no journal. Recusas de quem não se autenticou vão pra
 auditoria no máximo 30 por minuto (o resto vira uma contagem), pra ninguém
 apagar o histórico da auditoria mandando lixo.
 Testes: `test_inv11_*`, `test_review_*`.
+
+**12. Worker só no seu socket, só com o seu usuário, e só depois das checagens.**
+Um comando com `WORKER = "nome"` pode ser atendido por um programa que já está
+de pé (um worker), em vez de virar processo. O agente só conecta em
+`$XDG_RUNTIME_DIR/relay/<nome>.sock`, com o nome na regex
+`^[a-z][a-z0-9_-]{0,31}$`, e só se a pasta for sua e 700 e o caminho for um
+socket seu (`lstat`, link simbólico é recusado). Conectou, os **dois lados**
+conferem com `SO_PEERCRED` que o outro é o mesmo usuário. O worker cria o
+socket já com modo 600 (`umask 177` no `bind`).
+O pedido só vai pro worker **depois** das checagens de sempre: o arquivo do
+comando é aberto e conferido (regras 1, 2 e 7), o pedido é autenticado (regra
+3) e os parâmetros são validados (regra 8). O worker recebe os mesmos valores
+que o comando receberia no stdin, nunca o pedido cru.
+A resposta do worker é tratada como coisa de fora: linha até 64 KiB, só objeto
+JSON, código de saída entre -255 e 255, imagem até o limite de artefato (8 MiB),
+saída cortada em 256 KiB por fluxo. Qualquer coisa errada vira erro do job e
+nunca derruba o agente (regra 11). Timeout e cancelamento fecham a conexão, e o
+worker para quando vê isso. Um job de worker conta no limite de jobs paralelos.
+Se o worker não está de pé, não responde em 5 s ou recusa, o comando roda do
+jeito antigo **com um aviso no stderr** (nada some calado). Com
+`WORKER_OBRIGATORIO = True`, o agente recusa em vez de abrir processo.
+Testes: `tests/agent/test_workers.py`, `tests/unit/test_print_worker.py`.
 
 ## Pareamento
 
@@ -213,6 +235,8 @@ hora, sem reiniciar nada.
 - Se ele estiver na **máquina controladora**, sai pelo mesmo IP que você. Aí
   ele pode ocupar as 4 vagas desse IP e atrasar os seus pedidos. Isso é
   negação de serviço, não acesso.
+- Não conecta no socket de um worker (pasta 700, socket 600, e o worker
+  confere o usuário de quem conectou).
 - Vê no `ps` os **argumentos** de comandos antigos (`ACEITA_ARGS`). Por isso
   o `PARAMETROS` manda os valores pelo stdin. Prefira `PARAMETROS` pra
   qualquer coisa sensível, e marque com `"segredo": True` (a auditoria guarda
@@ -227,6 +251,9 @@ um comando, de propósito), `RestrictSUIDSGID`, `RestrictNamespaces`,
 syscalls e de famílias de socket, `UMask=0077`. O porquê de cada escolha e do
 que ficou de fora está no `DECISIONS.md` (D30, D31).
 
+O worker de print (`relay-print.service`) usa o mesmo endurecimento e só pode
+abrir socket unix (`RestrictAddressFamilies=AF_UNIX`): o do X e o dele.
+
 Isso é defesa em profundidade, não uma caixa fechada. Um comando aprovado
 pode fazer tudo que o seu usuário faz (é pra isso que ele existe). Por
 exemplo, `detach()` usa o `systemd-run --user` pra abrir um programa fora das
@@ -235,6 +262,8 @@ regras do agente.
 ## O que fica de fora
 
 - **Root** em qualquer das máquinas.
+- **Um programa seu fingindo ser worker.** Ele roda com o seu usuário, então já
+  poderia ler o config e os comandos. A regra 12 segura outros usuários, não você.
 - **Comandos mal escritos.** Um comando aprovado que faz algo perigoso com os
   parâmetros (montar uma linha de shell com eles, por exemplo) é problema do
   comando. Os exemplos mostram como fazer direito.

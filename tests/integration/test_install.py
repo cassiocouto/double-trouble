@@ -79,6 +79,13 @@ def test_install_and_uninstall(home):
     assert "@VENV@" not in unit and "@REPO@" not in unit
     assert "--user enable relay-agent.service" in calls
     assert "--user restart --no-block relay-agent.service" in calls
+    # worker de print: habilitado, mas sem sessão gráfica ele espera ela abrir
+    printer = (home / ".config" / "systemd" / "user" / "relay-print.service").read_text()
+    assert f"ExecStart={venv}/bin/relay worker print" in printer
+    assert "@VENV@" not in printer and "@REPO@" not in printer
+    assert "--user enable relay-print.service" in calls
+    assert "--user restart --no-block relay-print.service" not in calls
+    assert "systemctl --user start relay-print" in out
 
     # interface: aqui não tem GTK 4, então ele mostra a linha do apt e pula a interface
     gtk_ok = (
@@ -105,6 +112,7 @@ def test_install_and_uninstall(home):
     assert r.returncode == 0, r.stdout + r.stderr
     assert not venv.exists()
     assert not (home / ".config" / "systemd" / "user" / "relay-agent.service").exists()
+    assert not (home / ".config" / "systemd" / "user" / "relay-print.service").exists()
     assert not (home / ".local" / "bin" / "relay").exists()
     assert (cfg_dir / "relay.json").exists() and mine.exists()
 

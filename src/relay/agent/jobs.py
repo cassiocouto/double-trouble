@@ -10,8 +10,11 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..core.media import sniff
+from ..core.worker import Connection
 from .execute import Artifact, read_artifact
 from .runner import RunResult, RunSpec, run_process
+from .worker_run import run_worker
 
 KEEP_FINISHED = 50
 MAX_CHUNK_CHARS = 32 * 1024
@@ -55,6 +58,7 @@ class Job:
     _sealed: int = 0
     artifact: Artifact | None = None  # imagem/PDF etc. que o comando escreveu
     artifact_error: str | None = None  # motivo de não ter artefato (grande demais, link...)
+    worker: str = ""  # nome do worker que fez o trabalho (vazio: rodou como processo)
 
     # -- saída ------------------------------------------------------------
     def append(self, stream: str, text: str) -> None:
@@ -114,6 +118,8 @@ class Job:
     def result_dict(self) -> dict:
         out = self.summary()
         r = self.result
+        if self.worker:
+            out["worker"] = self.worker
         out["ok"] = self.state == OK
         out["estourou_tempo"] = self.state == TIMED_OUT
         out["cancelado"] = self.state == CANCELLED
@@ -161,11 +167,13 @@ class JobManager:
         on_spawned: Callable[[], None] | None = None,
         artifact_file: str | None = None,
         artifact_dir: str | None = None,
+        prelude: str | None = None,
     ) -> Job:
         """Começa o job numa thread própria. Levanta Busy se estiver no limite.
 
         artifact_file é onde o comando pode escrever uma imagem/PDF que volta
         pro controlador. artifact_dir é a pasta temporária a apagar no fim.
+        prelude é um aviso que entra no stderr antes de tudo.
         """
         job = Job(
             id=secrets.token_hex(8),
@@ -175,10 +183,9 @@ class JobManager:
             args=list(args),
             timeout=spec.timeout,
         )
-        with self._lock:
-            if len(self._running) >= self.max_parallel:
-                raise Busy(f"já tem {self.max_parallel} comandos rodando, tente de novo daqui a pouco")
-            self._running[job.id] = job
+        self._register(job)
+        if prelude:
+            job.append("stderr", prelude)
         spawned = threading.Event()
 
         def started(_pid: int) -> None:
@@ -208,6 +215,60 @@ class JobManager:
         spawned.wait(60)
         if on_spawned:
             on_spawned()
+        return job
+
+    def has_room(self) -> bool:
+        with self._lock:
+            return len(self._running) < self.max_parallel
+
+    def _register(self, job: Job) -> None:
+        with self._lock:
+            if len(self._running) >= self.max_parallel:
+                raise Busy(f"já tem {self.max_parallel} comandos rodando, tente de novo daqui a pouco")
+            self._running[job.id] = job
+
+    def start_worker(
+        self,
+        controller: str,
+        command: str,
+        conn: Connection,
+        timeout: float,
+        params: dict | None,
+        args: list[str],
+        worker: str,
+    ) -> Job:
+        """Como start(), mas quem trabalha é um worker de pé: nenhum processo é aberto."""
+        job = Job(
+            id=secrets.token_hex(8),
+            controller=controller,
+            command=command,
+            params=params,
+            args=list(args),
+            timeout=timeout,
+            worker=worker,
+        )
+        self._register(job)
+
+        def work() -> None:
+            try:
+                result, data, art_error = run_worker(conn, job.append, job.cancel_event, timeout)
+            except Exception as e:  # nunca deixar um job derrubar o agente
+                conn.close()
+                result, data, art_error = (
+                    RunResult(codigo=None, erro=f"erro interno falando com o worker ({e!r})"),
+                    None,
+                    None,
+                )
+            if data is not None:
+                job.artifact = Artifact(data=data, kind=sniff(data))
+                self._bound_artifact_memory(job)
+            job.artifact_error = art_error
+            self._finish(job, result)
+
+        t = threading.Thread(target=work, name=f"job-{job.id}", daemon=True)
+        with self._lock:
+            self._threads[job.id] = t
+        t.start()
         return job
 
     def _read_artifact(self, job: Job, path: str) -> None:
