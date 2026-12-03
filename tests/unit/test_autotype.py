@@ -47,6 +47,16 @@ def test_old_cps_config_migrates_to_wpm(tmp_path):
     assert s.prep == autotype.DEFAULT_PREP
 
 
+def test_sound_setting(tmp_path):
+    p = tmp_path / "tttttt.json"
+    assert autotype.load_settings(path=p).som is True  # ligado por padrão
+    autotype.save_settings(autotype.AutotypeSettings(senha="x", som=False), path=p)
+    assert autotype.load_settings(path=p).som is False
+    p.write_text('{"senha": "x", "som": "sim"}')  # valor estranho: volta pro padrão
+    p.chmod(0o600)
+    assert autotype.load_settings(path=p).som is True
+
+
 def test_estimate_seconds():
     # 60 wpm = 5 caracteres por segundo. 100 caracteres = 20s, mais 10s de preparo = 30s
     assert autotype.estimate_seconds(100, prep=10, wpm=60) == 30

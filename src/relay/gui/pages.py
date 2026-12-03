@@ -861,6 +861,11 @@ class CapturePage:
             else:
                 msg = outcome.text_stderr.strip() or r.get("erro") or f"código {r.get('codigo')}"
                 self.win.toast(f"não digitou: {msg[:140]}")
+            self.win.autotype_finished(r.get("estado") or "erro")
+
+        def failed(msg: str) -> None:
+            self.win.toast(msg)
+            self.win.autotype_finished("erro")
 
         self.win.service.run(
             self.machine,
@@ -869,7 +874,7 @@ class CapturePage:
             None,
             lambda ev: None,
             done,
-            self.win.toast,
+            failed,
         )
 
     def _copy_image(self) -> None:

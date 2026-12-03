@@ -352,6 +352,34 @@ def test_run_notifies_long_job_when_unfocused(ctx, tmp_path):
     assert len(notes) == 1
 
 
+def test_run_reports_the_final_state(ctx, tmp_path):
+    """O fim do job chega pro on_finished (é ele que toca o som do autodigitar)."""
+    _, loop, _, _ = ctx
+    ends: list = []
+    ok, _ = make_run(ctx, "certo", "print(1)\n", tmp_path, on_finished=ends.append)
+    ok.request_run({})
+    loop.pump(lambda: ok.state == RunVM.DONE)
+    bad, _ = make_run(ctx, "ruim", "raise SystemExit(3)\n", tmp_path, on_finished=ends.append)
+    bad.request_run({})
+    loop.pump(lambda: bad.state == RunVM.DONE)
+    assert ends == ["ok", "falhou"]
+
+
+def test_run_reports_refusal_as_error(ctx, tmp_path):
+    _, loop, _, _ = ctx
+    ends: list = []
+
+    def boom(_state):
+        ends.append(_state)
+        raise RuntimeError("sem placa de som")  # não pode estragar o fim do job
+
+    run, _ = make_run(ctx, "certo", "print(1)\n", tmp_path, on_finished=boom)
+    run.command = {**run.command, "nome": "nao-existe-mais"}  # o agente vai recusar
+    run.request_run({})
+    loop.pump(lambda: run.state == RunVM.FAILED)
+    assert ends == ["erro"]
+
+
 def test_blocked_command_cannot_run(ctx):
     _, _, service, _ = ctx
     run = RunVM(service, "agente", {"nome": "x", "bloqueado": "o arquivo tem permissões abertas demais"})

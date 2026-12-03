@@ -216,6 +216,10 @@ Na máquina que executa (a G15, em X11):
    python3 make_executable.py --install --servico
    ```
 
+Quando a outra máquina termina de digitar, a interface toca um som aqui (um
+pra "terminou", outro pra "deu problema"). Desliga ou testa em
+**Configurações → Autodigitar (tttttt)**.
+
 Se o worker não estiver de pé, o comando roda do jeito antigo e a saída avisa,
 por exemplo `aviso: o worker 'print' não está de pé, então rodei do jeito
 antigo (abre processo)`. Se você prefere que dê erro em vez de abrir processo,

@@ -6,6 +6,7 @@ principal: o serviço já entrega os resultados da rede pelo dispatch.
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -204,10 +205,12 @@ class RunVM:
         is_focused: Callable[[], bool] = lambda: True,
         previous_values: dict | None = None,
         clock: Callable[[], float] = time.monotonic,
+        on_finished: Callable[[str], None] | None = None,
     ):
         self.service = service
         self.machine = machine
         self.command = command
+        self.on_finished = on_finished  # recebe o estado final ("ok", "falhou", "erro"...)
         self.form = FormModel(command)
         self.history = history
         self.notifier = notifier
@@ -357,6 +360,7 @@ class RunVM:
         if self.artifact is not None:
             self.artifact_ready.emit(self.artifact, self.artifact_is_image)
         self._maybe_notify()
+        self._finished((self.result or {}).get("estado") or "erro")
 
     def save_artifact(self, path) -> str:
         """Salva o arquivo que o comando devolveu. Devolve o caminho usado."""
@@ -372,6 +376,15 @@ class RunVM:
         self.message = msg
         self._finish_history(error=msg)
         self.changed.emit()
+        self._finished("erro")
+
+    def _finished(self, state: str) -> None:
+        if self.on_finished is None:
+            return
+        try:
+            self.on_finished(state)
+        except Exception as e:  # um som que falha não estraga o fim do job
+            print(f"relay-gui: falha no aviso de fim ({e!r})", file=sys.stderr, flush=True)
 
     def _finish_history(self, error: str | None) -> None:
         if not self.history or self._row is None:

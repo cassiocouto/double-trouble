@@ -135,6 +135,16 @@ class PreferencesDialog:
         self._tttttt_prep.set_subtitle("Tempo pra posicionar o cursor na janela certa antes de começar.")
         self._tttttt_prep.set_value(cur.prep)
         group.add(self._tttttt_prep)
+        self._tttttt_sound = Adw.SwitchRow()
+        self._tttttt_sound.set_title("Tocar um som quando terminar de digitar")
+        self._tttttt_sound.set_subtitle("Toca aqui, nesta máquina. A outra não faz barulho nenhum.")
+        self._tttttt_sound.set_active(cur.som)
+        test = button("Testar", "flat")
+        test.set_valign(Gtk.Align.CENTER)
+        test.set_tooltip_text("Toca o som de 'terminou' agora")
+        test.connect("clicked", lambda *_: self.win.play_event("pronto"))
+        self._tttttt_sound.add_suffix(test)
+        group.add(self._tttttt_sound)
         save = button("Salvar", "pill", "suggested-action")
         save.set_halign(Gtk.Align.CENTER)
         save.set_margin_top(12)
@@ -195,8 +205,9 @@ class PreferencesDialog:
         senha = self._tttttt_pass.get_text()
         wpm = int(self._tttttt_wpm.get_value())
         prep = int(self._tttttt_prep.get_value())
+        som = self._tttttt_sound.get_active()
         try:
-            autotype.save_settings(autotype.AutotypeSettings(senha=senha, wpm=wpm, prep=prep))
+            autotype.save_settings(autotype.AutotypeSettings(senha=senha, wpm=wpm, prep=prep, som=som))
         except Exception as e:
             self.toast(f"Não consegui salvar ({e})")
             return
