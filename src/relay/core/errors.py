@@ -37,3 +37,7 @@ class RemoteError(RelayError):
 
 class ConnectionFailed(RelayError):
     """Não deu pra falar com a outra máquina."""
+
+
+class Cancelled(RelayError):
+    """Quem pediu desistiu no meio (ex.: cancelou uma transferência)."""

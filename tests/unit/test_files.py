@@ -135,6 +135,19 @@ def test_list_is_capped(root, monkeypatch):
     assert out["cortado"] is True
 
 
+def test_list_fits_in_one_frame_even_with_ugly_names(root, monkeypatch):
+    monkeypatch.setattr(files, "MAX_ENTRIES", 10_000)
+    ugly = "\x01" * 200
+    for i in range(1200):
+        (root / f"{i:04d}{ugly}").write_text("")
+    out = files.list_dir(root, "")
+    assert out["cortado"] is True
+    assert 0 < len(out["itens"]) < 1200
+    from relay.core import protocol
+
+    assert len(protocol.encode_frame({"itens": out["itens"]})) < protocol.MAX_RESPONSE_FRAME
+
+
 def test_downloads_itself_may_be_a_symlink(tmp_path):
     real = tmp_path / "disco" / "Downloads"
     real.mkdir(parents=True)

@@ -20,6 +20,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import stat
@@ -30,7 +31,9 @@ from .errors import RelayError
 
 MAX_FILE_BYTES = 1024**3  # 1 GiB
 CHUNK = 512 * 1024  # bytes por frame (em base64 dá ~683 KiB, abaixo de 1 MiB)
-MAX_ENTRIES = 2000  # itens por listagem (cabe num frame de 1 MiB mesmo com nomes longos)
+MAX_ENTRIES = 2000  # itens por listagem
+MAX_SCAN = 20000  # itens lidos da pasta antes de desistir (pasta gigante não trava o agente)
+MAX_LISTING_BYTES = 768 * 1024  # a listagem cabe num frame de 1 MiB, com folga
 MAX_PATH_CHARS = 4096
 MAX_NAME_BYTES = 255
 TEMP_PREFIX = ".relay-recebendo-"
@@ -157,7 +160,8 @@ def list_dir(root: Path, rel: object = "") -> dict:
     """O que tem na pasta: pastas primeiro, depois arquivos, por nome.
 
     Link simbólico, fifo, socket, nome que não é UTF-8 e arquivo ainda
-    chegando ficam de fora (não dá pra baixar nenhum deles).
+    chegando ficam de fora (não dá pra baixar nenhum deles). Pasta grande
+    demais volta cortada, com "cortado": true.
     """
     parts = split_path(rel)
     try:
@@ -166,7 +170,7 @@ def list_dir(root: Path, rel: object = "") -> dict:
         if not parts and e.code == "nao_existe":
             return {"caminho": "", "itens": [], "cortado": False}  # Downloads ainda não existe
         raise
-    items: list[dict] = []
+    found: list[dict] = []
     cut = False
     try:
         with os.scandir(fd) as it:
@@ -185,15 +189,23 @@ def list_dir(root: Path, rel: object = "") -> dict:
                     item = {"nome": name, "tipo": "arquivo", "tamanho": st.st_size, "modificado": st.st_mtime}
                 else:
                     continue
-                if len(items) >= MAX_ENTRIES:
+                if len(found) >= MAX_SCAN:
                     cut = True
                     break
-                items.append(item)
+                found.append(item)
     except OSError as e:
         raise FileError(f"não consegui ler a pasta ({e.strerror or e})", "pasta") from None
     finally:
         os.close(fd)
-    items.sort(key=lambda i: (i["tipo"] != "pasta", i["nome"].casefold(), i["nome"]))
+    found.sort(key=lambda i: (i["tipo"] != "pasta", i["nome"].casefold(), i["nome"]))
+    items: list[dict] = []
+    used = 0
+    for item in found:
+        used += len(json.dumps(item, ensure_ascii=False).encode("utf-8")) + 1
+        if len(items) >= MAX_ENTRIES or used > MAX_LISTING_BYTES:
+            cut = True
+            break
+        items.append(item)
     return {"caminho": "/".join(parts), "itens": items, "cortado": cut}
 
 

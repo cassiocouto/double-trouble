@@ -66,6 +66,7 @@ class ControllerEntry:
     secret: bytes
     commands: list[str] | None = None  # None = todos
     tailscale_node: str | None = None  # nome esperado no `tailscale whois`; None = o próprio nome
+    files: bool = True  # pode ver, baixar e mandar arquivos da Downloads (regra 13)
 
     def allows(self, command: str) -> bool:
         return self.commands is None or command in self.commands
@@ -77,6 +78,8 @@ class ControllerEntry:
         }
         if self.tailscale_node:
             out["no_tailscale"] = self.tailscale_node
+        if not self.files:
+            out["arquivos"] = False
         return out
 
 
@@ -181,11 +184,15 @@ class Config:
             node = c.get("no_tailscale")
             if node is not None:
                 node = check_machine_name(node, f"'no_tailscale' de '{cname}'")
+            files_ok = c.get("arquivos", True)
+            if not isinstance(files_ok, bool):
+                raise ConfigError(f"'arquivos' de '{cname}' precisa ser true ou false")
             agent.controllers[cname] = ControllerEntry(
                 name=cname,
                 secret=parse_secret(c.get("segredo"), f"'{cname}'"),
                 commands=cmds,
                 tailscale_node=node,
+                files=files_ok,
             )
         machines = {}
         ms = data.get("maquinas", {})
