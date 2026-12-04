@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -10,6 +11,13 @@ import pytest
 
 from relay.core import files
 from relay.core.files import FileError
+
+
+@pytest.fixture(autouse=True, params=["sem-nome", "com-nome"])
+def temp_mode(request, monkeypatch):
+    """Cada teste roda com O_TMPFILE e com o temporário com nome (disco vfat, por exemplo)."""
+    monkeypatch.setattr(files, "USE_TMPFILE", request.param == "sem-nome")
+    return request.param
 
 
 @pytest.fixture
@@ -44,7 +52,9 @@ def test_downloads_dir_follows_user_dirs(tmp_path):
     assert files.downloads_dir({"HOME": str(home)}) == home / "Baixados"
 
 
-@pytest.mark.parametrize("value", ['"$HOME/"', '"$HOME"', '"/etc"', '"$HOME/../outro"', '"/"'])
+@pytest.mark.parametrize(
+    "value", ['"$HOME/"', '"$HOME"', '"/etc"', '"$HOME/../outro"', '"/"', '"$HOME/.config"', '"$HOME/a/.ssh/b"']
+)
 def test_downloads_dir_never_home_or_outside(tmp_path, value):
     home = tmp_path / "h"
     (home / ".config").mkdir(parents=True)
@@ -361,16 +371,95 @@ def test_human_size():
     assert files.human_size(1024**3) == "1,0 GiB"
 
 
-def test_failed_rename_leaves_nothing(root, monkeypatch):
-    real = os.replace
-
+def test_failed_link_leaves_nothing(root, monkeypatch):
     def broken(*a, **kw):
-        raise OSError(5, "erro de disco")
+        raise OSError(errno.EIO, "erro de disco")
 
-    monkeypatch.setattr(files.os, "replace", broken)
-    try:
-        with pytest.raises(FileError):
-            receive(root, "", "a.txt", b"oi")
-    finally:
-        monkeypatch.setattr(files.os, "replace", real)
+    monkeypatch.setattr(files.os, "link", broken)
+    with pytest.raises(FileError):
+        receive(root, "", "a.txt", b"oi")
+    assert os.listdir(root) == []
+
+
+def test_disk_without_hardlink_still_never_overwrites(root, monkeypatch, temp_mode):
+    """vfat/exFAT: sem hardlink, reserva o nome com O_EXCL e troca."""
+    if temp_mode == "sem-nome":
+        pytest.skip("sem hardlink também não tem O_TMPFILE")
+
+    def no_link(*a, **kw):
+        raise OSError(errno.EPERM, "sem hardlink")
+
+    monkeypatch.setattr(files.os, "link", no_link)
+    (root / "a.txt").write_text("velho")
+    assert receive(root, "", "a.txt", b"novo") == "a (2).txt"
+    assert (root / "a.txt").read_text() == "velho"
+    assert (root / "a (2).txt").read_bytes() == b"novo"
+    assert sorted(os.listdir(root)) == ["a (2).txt", "a.txt"]
+
+    real_replace = os.replace
+
+    def broken_replace(*a, **kw):
+        raise OSError(errno.EIO, "erro de disco")
+
+    monkeypatch.setattr(files.os, "replace", broken_replace)
+    with pytest.raises(FileError):
+        receive(root, "", "b.txt", b"x")
+    monkeypatch.setattr(files.os, "replace", real_replace)
+    assert sorted(os.listdir(root)) == ["a (2).txt", "a.txt"]
+
+
+def test_nothing_shows_while_arriving_or_if_the_process_dies(root, temp_mode):
+    """Sem O_TMPFILE fica um escondido (a listagem não mostra); com ele, nem isso."""
+    inc = files.Incoming(root, "", "grande.bin", 10, files.SpaceBook(margin=0))
+    inc.write(b"12345")
+    names = os.listdir(root)
+    assert "grande.bin" not in names
+    assert files.list_dir(root, "")["itens"] == []
+    if temp_mode == "sem-nome":
+        assert names == []
+    os.close(inc.fd)  # o processo "morre": ninguém chama abort()
+    os.close(inc.dir_fd)
+    if temp_mode == "sem-nome":
+        assert os.listdir(root) == []
+
+
+def test_stale_named_temps_are_swept(root, monkeypatch):
+    monkeypatch.setattr(files, "USE_TMPFILE", False)
+    old = root / (files.TEMP_PREFIX + "velho")
+    old.write_bytes(b"sobra")
+    os.utime(old, (1, 1))
+    fresh = root / (files.TEMP_PREFIX + "novo")
+    fresh.write_bytes(b"chegando agora")
+    link = root / (files.TEMP_PREFIX + "link")
+    link.symlink_to(fresh)
+    os.utime(link, (1, 1), follow_symlinks=False)
+    assert receive(root, "", "a.txt", b"oi") == "a.txt"
+    assert not old.exists()
+    assert fresh.exists()  # outro envio ainda andando
+    assert link.is_symlink()  # só arquivo comum é apagado
+
+
+def test_numbered_with_huge_extension_stays_valid():
+    name = "a." + "b" * 253
+    assert len(name.encode()) == 255
+    out = files.numbered(name, 2)
+    assert len(out.encode()) <= 255
+    assert out.endswith(" (2)")
+    files.check_name(out)
+
+
+def test_receive_next_to_huge_extension(root):
+    name = "a." + "b" * 253
+    (root / name).write_bytes(b"velho")
+    got = receive(root, "", name, b"novo")
+    assert got != name and len(got.encode()) <= 255
+    assert (root / name).read_bytes() == b"velho"
+
+
+@pytest.mark.parametrize("bad", ["é" * 64, "A" * 64, "0" * 63, 5, None])
+def test_finish_rejects_weird_sha_without_crashing(root, bad):
+    inc = files.Incoming(root, "", "a", 2, files.SpaceBook(margin=0))
+    inc.write(b"oi")
+    with pytest.raises(FileError):
+        inc.finish(bad)
     assert os.listdir(root) == []

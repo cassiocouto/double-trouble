@@ -23,6 +23,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import stat
 import threading
@@ -40,7 +41,10 @@ MAX_NAME_BYTES = 255
 TEMP_PREFIX = ".relay-recebendo-"
 SPACE_MARGIN = 64 * 1024 * 1024  # nunca enche o disco até o fim
 DOUBLE_EXTENSIONS = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")
-SHA256_HEX = 64
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+STALE_TEMP_SECONDS = 15 * 60  # temporário com nome parado há mais que isso é sobra de um processo que morreu
+USE_TMPFILE = True  # os testes desligam pra exercitar o jeito com nome
+_NO_HARDLINK = (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK)
 
 
 class FileError(RelayError):
@@ -58,8 +62,8 @@ def downloads_dir(env=None) -> Path:
     """A Downloads desta máquina, do jeito do xdg-user-dirs (sem abrir processo).
 
     Lê o XDG_DOWNLOAD_DIR do ~/.config/user-dirs.dirs. Se ele apontar pra
-    home inteira ou pra fora dela (config estranho), fica com ~/Downloads:
-    nunca expõe mais que uma pasta de downloads.
+    home inteira, pra fora dela ou pra uma pasta escondida (config estranho),
+    fica com ~/Downloads: nunca expõe mais que uma pasta de downloads.
     """
     env = os.environ if env is None else env
     home = Path(env.get("HOME") or Path.home())
@@ -82,7 +86,9 @@ def downloads_dir(env=None) -> Path:
             target = Path(value)
     if target is not None:
         target = Path(os.path.normpath(target))
-        if target != home and home in target.parents:
+        # Pasta escondida (~/.config, ~/.ssh...) nunca vira a Downloads, nem por engano.
+        inside = target != home and home in target.parents
+        if inside and not any(part.startswith(".") for part in target.relative_to(home).parts):
             return target
     return home / "Downloads"
 
@@ -296,16 +302,42 @@ def numbered(name: str, n: int) -> str:
         dot = name.rfind(".")
         stem, suffix = (name[:dot], name[dot:]) if dot > 0 else (name, "")
     mark = f" ({n})"
+    if len((mark + suffix).encode("utf-8")) >= MAX_NAME_BYTES:
+        stem, suffix = name, ""  # "extensão" gigante: corta o nome inteiro em vez dela
     while stem and len((stem + mark + suffix).encode("utf-8")) > MAX_NAME_BYTES:
         stem = stem[:-1]
     return stem + mark + suffix
 
 
-class Incoming:
-    """Um arquivo chegando numa pasta: escreve num temporário escondido e só aparece no fim.
+def sweep_stale(dir_fd: int, now: float | None = None) -> None:
+    """Apaga temporários com nome largados por um processo que morreu no meio."""
+    import time
 
-    Se der qualquer erro (ou a conexão cair), abort() apaga o temporário e
-    nada fica pela metade na pasta.
+    now = time.time() if now is None else now
+    try:
+        with os.scandir(dir_fd) as it:
+            for entry in it:
+                if not entry.name.startswith(TEMP_PREFIX):
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(st.st_mode) and now - st.st_mtime > STALE_TEMP_SECONDS:
+                        os.unlink(entry.name, dir_fd=dir_fd)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+
+
+class Incoming:
+    """Um arquivo chegando numa pasta. Só aparece com o nome final quando chegou inteiro.
+
+    Escreve num arquivo sem nome (O_TMPFILE): se o processo morrer no meio, o
+    sistema apaga sozinho e nada fica na pasta. No fim, o arquivo ganha o nome
+    com um hardlink, que falha se o nome já existe (nunca sobrescreve, nem
+    segue link) e nunca mostra um arquivo pela metade.
+    Disco que não tem O_TMPFILE ou hardlink (vfat, exFAT): temporário escondido
+    com nome, e os largados há mais de 15 min são apagados no próximo envio.
     """
 
     def __init__(self, root: Path, folder: object, name: object, size: object, book: SpaceBook):
@@ -319,21 +351,32 @@ class Incoming:
         self.written = 0
         self.hash = hashlib.sha256()
         self.fd: int | None = None
-        self.temp = TEMP_PREFIX + secrets.token_hex(8)
+        self.temp: str | None = None  # nome do temporário (só quando não deu O_TMPFILE)
         self._booked = False
-        self.dir_fd = open_folder(root, split_path(folder), create_root=True)
+        self.dir_fd: int | None = open_folder(root, split_path(folder), create_root=True)
         try:
             book.take(self.dir_fd, size)
             self._booked = True
-            self.fd = os.open(
-                self.temp,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                0o600,
-                dir_fd=self.dir_fd,
-            )
+            self.fd = self._open_temp()
         except BaseException:
             self.abort()
             raise
+
+    def _open_temp(self) -> int:
+        flags = os.O_WRONLY | os.O_CLOEXEC
+        tmpfile = getattr(os, "O_TMPFILE", 0)
+        try:
+            if USE_TMPFILE and tmpfile and os.path.isdir("/proc/self/fd"):
+                try:
+                    return os.open(".", flags | tmpfile, 0o600, dir_fd=self.dir_fd)
+                except OSError as e:
+                    if e.errno not in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL):
+                        raise
+            sweep_stale(self.dir_fd)
+            self.temp = TEMP_PREFIX + secrets.token_hex(8)
+            return os.open(self.temp, flags | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.dir_fd)
+        except OSError as e:
+            raise FileError(f"não consegui gravar na pasta ({e.strerror or e})", "pasta") from None
 
     def write(self, data: bytes) -> None:
         if self.fd is None:
@@ -341,9 +384,14 @@ class Incoming:
         if self.written + len(data) > self.size:
             raise FileError("chegou mais do que o tamanho combinado", "tamanho")
         view = memoryview(data)
-        while view:
-            n = os.write(self.fd, view)
-            view = view[n:]
+        try:
+            while view:
+                n = os.write(self.fd, view)
+                view = view[n:]
+        except OSError as e:
+            raise FileError(
+                f"não consegui gravar ({e.strerror or e})", "espaco" if e.errno == errno.ENOSPC else "arquivo"
+            ) from None
         self.written += len(data)
         self.hash.update(data)
 
@@ -357,50 +405,68 @@ class Incoming:
         try:
             if self.written != self.size:
                 raise FileError(f"chegaram {self.written} de {self.size} bytes", "tamanho")
-            if not isinstance(sha256, str) or len(sha256) != SHA256_HEX:
+            if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
                 raise FileError("faltou a conferência (sha256) no fim", "pedido")
-            if not hmac.compare_digest(sha256.lower(), self.hash.hexdigest()):
+            if not hmac.compare_digest(sha256, self.hash.hexdigest()):
                 raise FileError("o arquivo chegou diferente do que saiu (sha256 não bate)", "sha256")
             if isinstance(modified, (int, float)) and not isinstance(modified, bool) and 0 < modified < 2**33:
-                try:
-                    os.utime(self.fd, (modified, modified))
-                except OSError:
-                    pass  # data é cortesia, não motivo pra falhar
+                with contextlib.suppress(OSError):
+                    os.utime(self.fd, (modified, modified))  # data é cortesia, não motivo pra falhar
             os.fsync(self.fd)
-            os.close(self.fd)
-            self.fd = None
             final = self._place()
         except BaseException:
             self.abort()
             raise
+        os.close(self.fd)
+        self.fd = None
         self._release()
         return final
 
     def _place(self) -> str:
-        """Reserva um nome livre com O_EXCL e põe o temporário no lugar dele (nunca sobrescreve)."""
-        for n in range(1, 1000):
+        """Dá ao arquivo o primeiro nome livre: 'x.zip', 'x (2).zip'... sem sobrescrever nada."""
+        hard = True
+        n = 1
+        while n < 1000:
             candidate = self.name if n == 1 else numbered(self.name, n)
             try:
-                fd = os.open(
-                    candidate,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                    0o600,
-                    dir_fd=self.dir_fd,
-                )
+                if hard:
+                    self._link(candidate)
+                else:
+                    self._swap(candidate)
             except FileExistsError:
+                n += 1
                 continue
             except OSError as e:
-                raise FileError(f"não consegui criar '{candidate}' ({e.strerror or e})", "arquivo") from None
-            os.close(fd)
-            # A vaga é nossa (O_EXCL): trocar o vazio pelo arquivo não apaga nada de ninguém.
-            try:
-                os.replace(self.temp, candidate, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
-            except OSError as e:
-                with contextlib.suppress(OSError):
-                    os.unlink(candidate, dir_fd=self.dir_fd)  # não deixa a vaga vazia pra trás
+                if hard and self.temp is not None and e.errno in _NO_HARDLINK:
+                    hard = False  # disco sem hardlink: reserva o nome e troca
+                    continue
                 raise FileError(f"não consegui dar o nome '{candidate}' ({e.strerror or e})", "arquivo") from None
+            if self.temp is not None and hard:
+                with contextlib.suppress(OSError):
+                    os.unlink(self.temp, dir_fd=self.dir_fd)
+            self.temp = None
             return candidate
         raise FileError(f"já existem 999 arquivos chamados '{self.name}'", "arquivo")
+
+    def _link(self, candidate: str) -> None:
+        """Hardlink: atômico e falha com EEXIST se o nome existe (arquivo ou link)."""
+        if self.temp is None:
+            os.link(f"/proc/self/fd/{self.fd}", candidate, dst_dir_fd=self.dir_fd, follow_symlinks=True)
+        else:
+            os.link(self.temp, candidate, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd, follow_symlinks=False)
+
+    def _swap(self, candidate: str) -> None:
+        """Sem hardlink: reserva o nome com O_EXCL e troca pelo temporário."""
+        fd = os.open(
+            candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.dir_fd
+        )
+        os.close(fd)
+        try:
+            os.replace(self.temp, candidate, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(candidate, dir_fd=self.dir_fd)  # não deixa a vaga vazia pra trás
+            raise
 
     def _release(self) -> None:
         if self._booked:
@@ -413,16 +479,13 @@ class Incoming:
     def abort(self) -> None:
         """Desiste: apaga o temporário e devolve o espaço. Pode chamar mais de uma vez."""
         if self.fd is not None:
-            try:
-                os.close(self.fd)
-            except OSError:
-                pass
+            with contextlib.suppress(OSError):
+                os.close(self.fd)  # sem nome (O_TMPFILE): fechar já apaga
             self.fd = None
-        if self.dir_fd is not None:
-            try:
+        if self.dir_fd is not None and self.temp is not None:
+            with contextlib.suppress(OSError):
                 os.unlink(self.temp, dir_fd=self.dir_fd)
-            except OSError:
-                pass
+            self.temp = None
         self._release()
 
 

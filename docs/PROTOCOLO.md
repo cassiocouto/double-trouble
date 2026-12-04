@@ -320,8 +320,14 @@ estava vindo por até 2 s, pra o controlador conseguir ler o motivo (sem isso o
 sistema mandaria um RST e o erro se perderia). O controlador olha se chegou
 algo antes de cada pedaço: no meio do envio o agente só fala pra recusar.
 
-Sem permissão (`"arquivos": false` no controlador, no config do agente), as
-três ações respondem erro `permissao`.
+Sem permissão, as três ações respondem erro `permissao`. No config do
+agente, `"arquivos": true` ou `false` no controlador decide. Sem a chave, vale
+o que os comandos dizem: `"comandos": "*"` tem acesso, uma lista não tem.
+
+O controlador também confere o `baixar`: o `arquivo` não pode ter `fim`, cada
+`pedaco` tem `parte` igual à contagem e o tamanho exato (512 KiB, só o último
+menor), nenhum pedaço além de `partes`, e o `sha256` precisa ter 64 hex
+minúsculos.
 
 ## 10. Como o comando recebe os parâmetros
 

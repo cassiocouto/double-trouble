@@ -550,9 +550,8 @@ def test_client_refuses_more_data_than_announced(remote, here):
     remote.srv.do_download = evil_download(
         {"nome": "x.txt", "tamanho": 2, "partes": 1}, [b"abcdef"], {"tamanho": 2, "sha256": sha(b"abcdef")}
     )
-    with pytest.raises(files.FileError) as e:
+    with pytest.raises(RelayError, match="grande demais|tamanho errado"):
         remote.client().download("x.txt", here)
-    assert e.value.code == "tamanho"
     assert list(here.iterdir()) == []
 
 
@@ -585,3 +584,69 @@ def test_cancel_wins_even_if_everything_is_already_buffered(remote, here):
     with pytest.raises(Cancelled):
         client.download("x.bin", here, on_progress=progress)
     assert list(here.iterdir()) == []
+
+
+def test_limited_controller_has_no_files_by_default(remote):
+    """Quem foi limitado com 'agente permissoes' não ganha a Downloads de brinde."""
+    (remote.dl / "segredo.txt").write_text("x")
+
+    def limit(cfg):
+        cfg.agent.controllers[remote.controller].commands = ["status"]
+
+    remote.update(limit)
+    for action, fields in (("arquivos", {"caminho": ""}), ("baixar", {"caminho": "segredo.txt"})):
+        with pytest.raises(RemoteError) as e:
+            remote.client().call(action, **fields)
+        assert e.value.code == "permissao"
+
+    def allow(cfg):
+        cfg.agent.controllers[remote.controller].files = True
+
+    remote.update(allow)
+    assert [i["nome"] for i in remote.client().list_files("")["itens"]] == ["segredo.txt"]
+
+
+def test_client_survives_weird_sha_from_agent(remote, here):
+    remote.srv.do_download = evil_download(
+        {"nome": "x.txt", "tamanho": 1, "partes": 1}, [b"x"], {"tamanho": 1, "sha256": "é" * 64}
+    )
+    with pytest.raises(RelayError):
+        remote.client().download("x.txt", here)
+    assert list(here.iterdir()) == []
+
+
+def test_client_refuses_empty_chunks_forever(remote, here):
+    remote.srv.do_download = evil_download({"nome": "x.txt", "tamanho": 10, "partes": 1}, [b""] * 2000)
+    with pytest.raises(RelayError, match="tamanho errado"):
+        remote.client().download("x.txt", here)
+    assert list(here.iterdir()) == []
+
+
+def test_client_refuses_extra_chunks(remote, here, small_chunks):
+    data = b"x" * 1024
+    remote.srv.do_download = evil_download({"nome": "x.txt", "tamanho": 1024, "partes": 1}, [data, data])
+    with pytest.raises(RelayError, match="a mais"):
+        remote.client().download("x.txt", here)
+    assert list(here.iterdir()) == []
+
+
+def test_client_refuses_header_that_ends_the_answer(remote, here):
+    def handler(cfg, entry, req, out, ip):
+        out.send("arquivo", fim=True, nome="x.txt", tamanho=1, partes=1)
+
+    remote.srv.do_download = handler
+    with pytest.raises(RelayError):
+        remote.client().download("x.txt", here)
+
+
+def test_upload_survives_agent_that_ends_early(remote, here):
+    """'pronto' com fim: o cliente dá erro claro, não um StopIteration solto."""
+
+    def handler(cfg, entry, req, out, ip):
+        out.send("pronto", fim=True, pedaco_max=files.CHUNK)
+
+    remote.srv.do_upload = handler
+    src = here / "a.txt"
+    src.write_text("a")
+    with pytest.raises(RelayError):
+        remote.client().upload(src)

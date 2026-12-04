@@ -271,8 +271,8 @@ class Client:
         frames = self.request("baixar", caminho=path)
         try:
             with self._timeout(TRANSFER_TIMEOUT):
-                head = next(frames)
-                if head.get("tipo") != "arquivo":
+                head = _next(frames)
+                if head.get("tipo") != "arquivo" or head.get("fim") is True:
                     raise ProtocolError("resposta inesperada no começo do download")
                 name, size, parts = head.get("nome"), head.get("tamanho"), head.get("partes")
                 expected_name = path.rsplit("/", 1)[-1]
@@ -285,27 +285,33 @@ class Client:
                     raise ProtocolError("número de pedaços não bate com o tamanho")
                 if on_progress:
                     on_progress(0, incoming.size)
-                done = 0
+                done = part = 0
                 for frame in frames:
                     if self._aborted:  # o resto pode já estar no buffer do sistema: para aqui mesmo
                         raise Cancelled("download cancelado")
                     tipo = frame.get("tipo")
                     if tipo == "pedaco":
                         data64 = frame.get("dados64")
-                        if frame.get("parte") != done // files.CHUNK or not isinstance(data64, str):
-                            raise ProtocolError("pedaço do arquivo fora de ordem")
+                        if part >= parts or frame.get("parte") != part or not isinstance(data64, str):
+                            raise ProtocolError("pedaço do arquivo fora de ordem ou a mais")
+                        want = min(files.CHUNK, incoming.size - done)
+                        if len(data64) > 4 * (want // 3 + 1):
+                            raise ProtocolError("pedaço do arquivo grande demais")
                         try:
                             data = base64.b64decode(data64, validate=True)
                         except (binascii.Error, ValueError):
                             raise ProtocolError("pedaço do arquivo com base64 inválido") from None
-                        if len(data) > files.CHUNK:
-                            raise ProtocolError("pedaço do arquivo grande demais")
+                        # Todo pedaço vem cheio (só o último pode ser menor): pedaço vazio sem
+                        # fim não segura o download pra sempre.
+                        if len(data) != want:
+                            raise ProtocolError("pedaço do arquivo com tamanho errado")
+                        part += 1
                         incoming.write(data)
                         done += len(data)
                         if on_progress:
                             on_progress(done, incoming.size)
                     elif tipo == "fim":
-                        if frame.get("tamanho") != incoming.size:
+                        if frame.get("tamanho") != incoming.size or part != parts:
                             raise ProtocolError("o tamanho no fim não bate")
                         final = incoming.finish(frame.get("sha256"), head.get("modificado"))
                         incoming = None
@@ -362,13 +368,13 @@ class Client:
             frames = self._exchange(req)
             try:
                 with self._timeout(TRANSFER_TIMEOUT):
-                    ready = next(frames)
-                    if ready.get("tipo") != "pronto":
+                    ready = _next(frames)
+                    if ready.get("tipo") != "pronto" or ready.get("fim") is True:
                         raise ProtocolError("resposta inesperada no começo do envio")
                     if on_progress:
                         on_progress(0, size)
                     self._send_file(fd, size, req["nonce"], frames, on_progress)
-                    last = next(frames)
+                    last = _next(frames)
             except BaseException as e:
                 if self._aborted and not isinstance(e, Cancelled):
                     raise Cancelled("envio cancelado") from None
@@ -392,7 +398,7 @@ class Client:
         while True:
             # O agente só fala no meio do envio pra recusar. Se tem algo pra ler, é o motivo.
             if select.select([sock], [], [], 0)[0]:
-                next(frames)  # levanta RemoteError com o motivo
+                _next(frames)  # levanta RemoteError com o motivo
                 raise ProtocolError("a outra máquina respondeu no meio do envio")
             if done < size:
                 want = min(files.CHUNK, size - done)
@@ -407,7 +413,7 @@ class Client:
             except OSError:
                 if self._aborted:
                     raise Cancelled("envio cancelado") from None
-                next(frames)  # o agente recusou e fechou: mostra o motivo dele
+                _next(frames)  # o agente recusou e fechou: mostra o motivo dele
                 raise ConnectionFailed(f"a conexão com {self.machine.name} caiu no meio do envio") from None
             seq += 1
             if done >= size:
@@ -484,6 +490,14 @@ def _collect_artifact(outcome: RunOutcome, frame: dict) -> None:
             outcome.artifact = data
             outcome.artifact_type = frame.get("tipo_midia") if isinstance(frame.get("tipo_midia"), str) else None
             outcome.artifact_is_image = frame.get("imagem") is True
+
+
+def _next(frames: Iterator[dict]) -> dict:
+    """O próximo frame, ou erro claro se a resposta já tinha acabado (nunca StopIteration)."""
+    frame = next(frames, None)
+    if frame is None:
+        raise ProtocolError("a outra máquina terminou a resposta antes da hora")
+    return frame
 
 
 def _text(value: object) -> str:

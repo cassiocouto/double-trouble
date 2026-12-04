@@ -96,3 +96,14 @@ def test_agente_arquivos_toggle(base, capsys):
     with pytest.raises(SystemExit) as e:
         main(["agente", "arquivos", "cass-dell-brasil"])
     assert e.value.code == 2
+
+
+def test_agente_arquivos_follows_limited_commands(base, capsys):
+    cfg = config_mod.default_config("cass-dell-g15-5511")
+    cfg.agent.controllers["cass-hp-elitedesk-800-g6"] = config_mod.ControllerEntry(
+        "cass-hp-elitedesk-800-g6", os.urandom(32), commands=["status"]
+    )
+    config_mod.save(cfg)
+    main(["agente", "arquivos", "cass-hp-elitedesk-800-g6"])
+    assert "não pode" in capsys.readouterr().out
+    assert "arquivos" not in config_mod.load().to_json()["agente"]["controladores"]["cass-hp-elitedesk-800-g6"]

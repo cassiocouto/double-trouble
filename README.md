@@ -294,9 +294,10 @@ Nada é sobrescrito, dos dois lados. Se já existe `relatorio.pdf`, o novo vira
 (sha256). Se cancelar ou a conexão cair, o pedaço que chegou é apagado.
 
 Limites: até 1 GiB por arquivo, só dentro da Downloads (nada de link
-simbólico pra fora), e a subpasta de destino precisa existir. Toda máquina
-pareada tem acesso. Pra tirar o acesso de uma, rode na máquina que tem os
-arquivos:
+simbólico pra fora), e a subpasta de destino precisa existir. A máquina
+pareada que pode rodar todos os comandos tem acesso. Uma que você limitou com
+`relay agente permissoes` não tem, até você ligar com `relay agente arquivos
+<nome> ligar`. Pra tirar o acesso de uma, rode na máquina que tem os arquivos:
 
 ```bash
 relay agente arquivos cass-hp-elitedesk-800-g6 desligar

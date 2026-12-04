@@ -556,7 +556,7 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         return self._downloads if self._downloads is not None else files.downloads_dir()
 
     def _files_allowed(self, entry: ControllerEntry, out: protocol.Responder, ip: str, action: str) -> bool:
-        if entry.files:
+        if entry.allows_files():
             return True
         self.audit_event("sem_permissao", ip, de=entry.name, comando=action)
         out.error(f"esta máquina não deixa '{entry.name}' mexer nos arquivos da Downloads", "permissao")

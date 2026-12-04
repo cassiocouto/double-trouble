@@ -66,10 +66,15 @@ class ControllerEntry:
     secret: bytes
     commands: list[str] | None = None  # None = todos
     tailscale_node: str | None = None  # nome esperado no `tailscale whois`; None = o próprio nome
-    files: bool = True  # pode ver, baixar e mandar arquivos da Downloads (regra 13)
+    # Pode ver, baixar e mandar arquivos da Downloads (regra 13). None = segue os
+    # comandos: quem pode rodar todos tem acesso, quem foi limitado não tem.
+    files: bool | None = None
 
     def allows(self, command: str) -> bool:
         return self.commands is None or command in self.commands
+
+    def allows_files(self) -> bool:
+        return self.files if self.files is not None else self.commands is None
 
     def to_json(self) -> dict:
         out: dict = {
@@ -78,8 +83,8 @@ class ControllerEntry:
         }
         if self.tailscale_node:
             out["no_tailscale"] = self.tailscale_node
-        if not self.files:
-            out["arquivos"] = False
+        if self.files is not None:
+            out["arquivos"] = self.files
         return out
 
 
@@ -184,8 +189,8 @@ class Config:
             node = c.get("no_tailscale")
             if node is not None:
                 node = check_machine_name(node, f"'no_tailscale' de '{cname}'")
-            files_ok = c.get("arquivos", True)
-            if not isinstance(files_ok, bool):
+            files_ok = c.get("arquivos")
+            if files_ok is not None and not isinstance(files_ok, bool):
                 raise ConfigError(f"'arquivos' de '{cname}' precisa ser true ou false")
             agent.controllers[cname] = ControllerEntry(
                 name=cname,

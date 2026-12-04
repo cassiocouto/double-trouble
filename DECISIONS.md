@@ -976,12 +976,15 @@ com `openat` + `O_NOFOLLOW`: um link simbólico pra `~/.ssh` dentro da Downloads
 não vira atalho.
 
 **D131. Nunca sobrescrever, e só aparecer inteiro.**
-O arquivo chega num temporário escondido e só ganha nome depois do sha256
-bater. O nome final é reservado com `O_EXCL` e o temporário vai pro lugar dele
-com `rename`: nem um arquivo nem um link com o mesmo nome são tocados, e dois
-envios com o mesmo nome ao mesmo tempo viram `nome.ext` e `nome (2).ext`.
-Assim um envio cortado, cancelado ou adulterado nunca deixa um arquivo pela
-metade nem estraga um que já existia.
+O arquivo chega num arquivo sem nome (`O_TMPFILE`) e só ganha nome depois do
+sha256 bater, por um hardlink pelo `/proc/self/fd`. O `linkat` falha se o nome
+existe (arquivo ou link), então nada é tocado, e dois envios com o mesmo nome
+ao mesmo tempo viram `nome.ext` e `nome (2).ext`. A primeira versão usava um
+temporário com nome e reservava o nome final com um arquivo vazio: a revisão
+mostrou que um agente reiniciado no meio deixava o temporário (até 1 GiB,
+escondido da listagem) e que o vazio aparecia por um instante. O sem-nome
+some sozinho se o processo morrer. Disco sem `O_TMPFILE` ou hardlink (vfat)
+cai no jeito antigo, com limpeza dos largados há mais de 15 min.
 
 **D132. Pedaços do envio com rótulo próprio, no mesmo socket.**
 Abrir um canal novo pra os bytes seria outra porta pra proteger. Os pedaços
@@ -992,13 +995,15 @@ em JSON custa um terço a mais de bytes, mas mantém um formato só no protocolo
 inteiro. Mediu ~30 MiB/s com os dois lados no mesmo processo (1 GiB em menos de
 um minuto), suficiente pra demo e teste.
 
-**D133. 1 GiB, 4 de cada vez, e acesso pra todo controlador pareado.**
+**D133. 1 GiB, 4 de cada vez, e acesso segue os comandos.**
 1 GiB cobre vídeo de demo e build, e segura o pior caso de um disco enchendo
 (o espaço livre é conferido antes, com 64 MiB de folga e somando o que já está
 chegando). Quatro transferências por agente e duas por janela deixam o resto
-(comandos, ping) respondendo. Toda máquina pareada já pode rodar qualquer
-comando, então o acesso à Downloads vem ligado. `relay agente arquivos <nome>
-desligar` tira, e vale na hora.
+(comandos, ping) respondendo. O acesso à Downloads vem ligado pra quem pode
+rodar todos os comandos (o par de sempre) e desligado pra quem você limitou
+com `relay agente permissoes`: limitar uma máquina não pode virar dar a
+Downloads de brinde. `relay agente arquivos <nome> ligar|desligar` decide de
+vez, e vale na hora.
 
 **D134. Cancelar vale mesmo com tudo no buffer.**
 Num arquivo pequeno o agente já mandou tudo antes do cancelar chegar, e só
@@ -1006,3 +1011,11 @@ fechar o socket não bastava: os dados estavam no buffer do sistema e o download
 acabava. O cliente agora confere o cancelamento a cada pedaço. Fechar a janela
 com algo indo ou vindo pergunta antes, e confirmar apaga o que estava pela
 metade.
+
+**D135. O controlador não confia no agente pra transferir.**
+Um agente torto (ou de outra versão) podia derrubar a CLI com um sha256 que
+não é ASCII ou um `pronto` com `fim`, e segurar um download pra sempre com
+pedaços vazios. Agora cada pedaço tem `parte` e tamanho exatos, pedaço a mais é
+erro, e resposta que acaba antes da hora vira `ProtocolError`. A pasta
+Downloads também não pode ser escondida (`~/.config`), mesmo que o
+`user-dirs.dirs` diga.

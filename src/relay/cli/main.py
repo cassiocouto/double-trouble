@@ -452,7 +452,7 @@ def cmd_maquinas(a) -> None:
         say(f"  controla  {m.name:<24} {m.address}:{m.port}")
     for ctrl in cfg.agent.controllers.values():
         allowed = "todos os comandos" if ctrl.commands is None else ", ".join(ctrl.commands) or "nenhum comando"
-        no_files = "" if ctrl.files else " (sem arquivos)"
+        no_files = "" if ctrl.allows_files() else " (sem arquivos)"
         say(f"  aceita    {ctrl.name:<24} {allowed}{no_files}")
 
 
@@ -557,8 +557,10 @@ def cmd_agente_arquivos(a) -> None:
         raise Exit(2, f"'{name}' não está pareada com esta máquina. Pareadas: {known}")
     folder = files.downloads_dir()
     if a.estado is None:
-        on = cfg.agent.controllers[name].files
-        say(f"{name} {'pode' if on else 'não pode'} ver, baixar e mandar arquivos da {folder}")
+        entry = cfg.agent.controllers[name]
+        on = entry.allows_files()
+        why = " (segue os comandos: ela foi limitada)" if entry.files is None and not on else ""
+        say(f"{name} {'pode' if on else 'não pode'} ver, baixar e mandar arquivos da {folder}{why}")
         return
     on = a.estado == "ligar"
 

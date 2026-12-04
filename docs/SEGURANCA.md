@@ -156,10 +156,16 @@ bytes são recusados. Cada pasta do caminho é aberta a partir da anterior com
 meio do caminho. Só a própria Downloads pode ser um link. Só **arquivo comum**
 vai (pasta, link, fifo, socket e device ficam de fora, e o `O_NONBLOCK` não
 deixa um fifo travar nada), até **1 GiB**.
-Receber nunca sobrescreve: o arquivo chega num temporário escondido (`O_EXCL`,
-modo 600) e só ganha o nome no fim, depois do tamanho e do **sha256** baterem.
-O nome final é reservado com `O_CREAT|O_EXCL|O_NOFOLLOW` antes de trocar, então
-nem um arquivo nem um link com o mesmo nome são tocados (vira `nome (2).ext`).
+Receber nunca sobrescreve: o arquivo chega num arquivo **sem nome**
+(`O_TMPFILE`, modo 600) e só ganha o nome no fim, depois do tamanho e do
+**sha256** baterem. O nome vem por um hardlink (`linkat`), que é atômico e
+falha se o nome já existe, arquivo ou link: nada é tocado e vira
+`nome (2).ext`. Nunca aparece um arquivo pela metade com o nome final. Se o
+processo morrer no meio (agente reiniciado, máquina desligada), o sistema
+apaga o sem-nome sozinho. Num disco sem `O_TMPFILE` ou sem hardlink (vfat,
+exFAT), o temporário é escondido e com nome, o nome final é reservado com
+`O_CREAT|O_EXCL|O_NOFOLLOW` antes de trocar, e temporários largados há mais de
+15 min são apagados no próximo envio pra mesma pasta.
 Qualquer erro, prazo estourado (60 s por pedaço) ou conexão caída apaga o
 temporário. O espaço livre é conferido antes (com 64 MiB de folga, e somando
 o que já está chegando), e no máximo 4 arquivos andam ao mesmo tempo.
@@ -169,10 +175,16 @@ nonce do pedido e um `seq` próprio. Pedaço trocado, repetido, fora de ordem,
 de outro pedido ou maior que 512 KiB: o agente recusa, apaga o temporário e
 fecha.
 O controlador se protege do mesmo jeito: grava na Downloads dele, só com o
-nome que pediu, sem sobrescrever, confere tamanho e sha256, e apaga o que
-estava pela metade se algo der errado ou você cancelar.
-Cada controlador pareado tem acesso por padrão. Pra tirar:
-`relay agente arquivos <nome> desligar`. A auditoria registra o que foi
+nome que pediu, sem sobrescrever, confere cada pedaço (ordem, tamanho exato,
+nenhum a mais), o tamanho total e o sha256, e apaga o que estava pela metade
+se algo der errado ou você cancelar. Um agente que responde torto vira erro,
+nunca trava nem derruba a CLI ou a interface.
+A Downloads do agente só vale pasta comum de verdade: se o `user-dirs.dirs`
+apontar pra home inteira, pra fora dela ou pra uma pasta escondida
+(`~/.config`, `~/.ssh`), fica `~/Downloads`.
+Quem pode rodar todos os comandos tem acesso. Quem foi limitado com
+`relay agente permissoes` **não** tem, a não ser que você ligue. Pra mudar:
+`relay agente arquivos <nome> ligar` ou `desligar`. A auditoria registra o que foi
 baixado e o que chegou (caminho, tamanho e quem), nunca o conteúdo.
 Testes: `tests/unit/test_files.py`, `tests/agent/test_files_transfer.py`.
 
@@ -314,8 +326,9 @@ regras do agente.
 ## Arquivos
 
 A pasta Downloads costuma ter coisa pessoal (extrato, documento escaneado).
-Por isso a transferência só existe entre máquinas **pareadas**, e cada uma
-pode desligar o acesso da outra (`relay agente arquivos <nome> desligar`).
+Por isso a transferência só existe entre máquinas **pareadas**, só pra quem
+pode rodar todos os comandos (ou foi ligada de propósito), e cada uma pode
+desligar o acesso da outra (`relay agente arquivos <nome> desligar`).
 Ela não abre nenhuma porta nova: usa a mesma porta do agente, só no IP do
 Tailscale, com as mesmas checagens de antes (regras 3, 4, 5 e 11). Nada fora
 da Downloads aparece, nem por link simbólico. Quem já tem o segredo do
