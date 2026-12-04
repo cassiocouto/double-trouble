@@ -17,6 +17,7 @@ Sem gi e sem processo: só a biblioteca padrão.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import hmac
@@ -392,7 +393,12 @@ class Incoming:
                 raise FileError(f"não consegui criar '{candidate}' ({e.strerror or e})", "arquivo") from None
             os.close(fd)
             # A vaga é nossa (O_EXCL): trocar o vazio pelo arquivo não apaga nada de ninguém.
-            os.replace(self.temp, candidate, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
+            try:
+                os.replace(self.temp, candidate, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
+            except OSError as e:
+                with contextlib.suppress(OSError):
+                    os.unlink(candidate, dir_fd=self.dir_fd)  # não deixa a vaga vazia pra trás
+                raise FileError(f"não consegui dar o nome '{candidate}' ({e.strerror or e})", "arquivo") from None
             return candidate
         raise FileError(f"já existem 999 arquivos chamados '{self.name}'", "arquivo")
 

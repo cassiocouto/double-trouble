@@ -359,3 +359,18 @@ def test_human_size():
     assert files.human_size(10) == "10 bytes"
     assert files.human_size(1536) == "1,5 KiB"
     assert files.human_size(1024**3) == "1,0 GiB"
+
+
+def test_failed_rename_leaves_nothing(root, monkeypatch):
+    real = os.replace
+
+    def broken(*a, **kw):
+        raise OSError(5, "erro de disco")
+
+    monkeypatch.setattr(files.os, "replace", broken)
+    try:
+        with pytest.raises(FileError):
+            receive(root, "", "a.txt", b"oi")
+    finally:
+        monkeypatch.setattr(files.os, "replace", real)
+    assert os.listdir(root) == []
