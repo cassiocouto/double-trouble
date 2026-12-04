@@ -140,7 +140,11 @@ worker para quando vê isso. Um job de worker conta no limite de jobs paralelos.
 Se o worker não está de pé, não responde em 5 s ou recusa, o comando roda do
 jeito antigo **com um aviso no stderr** (nada some calado). Com
 `WORKER_OBRIGATORIO = True`, o agente recusa em vez de abrir processo.
-Testes: `tests/agent/test_workers.py`, `tests/unit/test_print_worker.py`.
+Uma linha com `"cru": true` vai pro stdout sem a quebra de linha no fim (é
+assim que o texto da área de transferência chega exato, em pedaços), e passa
+pelos mesmos limites.
+Testes: `tests/agent/test_workers.py`, `tests/unit/test_print_worker.py`,
+`tests/unit/test_clipboard_worker.py`.
 
 ## Pareamento
 
@@ -252,7 +256,25 @@ syscalls e de famílias de socket, `UMask=0077`. O porquê de cada escolha e do
 que ficou de fora está no `DECISIONS.md` (D30, D31).
 
 O worker de print (`relay-print.service`) usa o mesmo endurecimento e só pode
-abrir socket unix (`RestrictAddressFamilies=AF_UNIX`): o do X e o dele.
+abrir socket unix (`RestrictAddressFamilies=AF_UNIX`): o do X e os dele. O
+mesmo processo atende o worker `clipboard`, que lê a área de transferência.
+
+## A área de transferência
+
+Ler a área de transferência é ler o que a pessoa copiou, e isso inclui senha
+copiada de um gerenciador. Então:
+
+- O `area_transferencia` é um comando como outro qualquer: só roda pra quem
+  tem ele nas permissões (regra 6). Pra deixar só um controlador ler, tire ele
+  das permissões dos outros com `relay agente permissoes`.
+- Ele é `SAIDA_SENSIVEL = True`: a interface mostra o texto, mas guarda no
+  histórico só um aviso no lugar dele. O agente guarda a saída do job na
+  memória pelo tempo de sempre (pra `relay status`), nunca em disco. A
+  auditoria registra que o comando rodou, não o que voltou.
+- O worker só **lê**: não muda o conteúdo nem quem é o dono. A janela que ele
+  cria pra receber a resposta nunca é mostrada e some no fim da leitura.
+- A leitura tem prazo (2 s por passo, 4 s no total) e limite de 8 MiB. Um
+  programa travado ou que manda demais vira erro, não trava o worker.
 
 Isso é defesa em profundidade, não uma caixa fechada. Um comando aprovado
 pode fazer tudo que o seu usuário faz (é pra isso que ele existe). Por

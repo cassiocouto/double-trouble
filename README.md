@@ -196,8 +196,9 @@ do comando, nem o `scrot`, nem um `tttttt` novo. Nada aparece na lista.
 
 Na máquina que executa (a G15, em X11):
 
-1. **Print.** O `install.sh` já instala o serviço `relay-print`, que liga
-   sozinho junto com a sessão gráfica. Confira se está de pé:
+1. **Print e área de transferência.** O `install.sh` já instala o serviço
+   `relay-print`, que liga sozinho junto com a sessão gráfica. O mesmo serviço
+   atende os dois workers, `print` e `clipboard`. Confira se estão de pé:
 
    ```bash
    relay worker status
@@ -227,6 +228,31 @@ ponha `WORKER_OBRIGATORIO = True` no arquivo do comando.
 
 O worker de print só funciona no X11. No Wayland, ou escolhendo uma ferramenta
 na mão no `screenshot`, o comando roda do jeito antigo.
+
+### Ler a área de transferência da outra máquina
+
+O comando `area_transferencia` traz o que foi copiado (Ctrl+C) na outra
+máquina. Texto aparece na saída, do jeito que está. Imagem aparece como o
+print, com **Copiar imagem** e **Salvar**. Na interface, **Copiar saída** põe o
+texto na área de transferência daqui, sem os avisos.
+
+```bash
+relay rodar g15 area_transferencia
+```
+
+```bash
+relay rodar g15 area_transferencia formato=imagem --salvar copiada.png
+```
+
+Com `formato=automático` (o padrão), o texto ganha quando o programa oferece
+texto e imagem juntos, como uma planilha faz. Com o worker `clipboard` de pé,
+nenhum processo abre na G15.
+
+A área de transferência pode ter senha. Por isso o comando é
+`SAIDA_SENSIVEL = True`: a interface mostra o texto, mas não guarda no
+histórico. Mesmo assim, qualquer controlador pareado que pode rodar todos os
+comandos pode ler a área de transferência. Pra deixar só um, use
+`relay agente permissoes`.
 
 ---
 
@@ -292,6 +318,7 @@ ser um valor escrito direto (nada de conta ou função).
 | `ACEITA_ARGS = True` | Jeito antigo: aceita argumentos soltos no `sys.argv`. | `False` |
 | `WORKER = "print"` | Se esse worker estiver de pé, ele faz o trabalho e nenhum processo abre (veja "Sem abrir processo"). | nenhum |
 | `WORKER_OBRIGATORIO = True` | Sem o worker, recusa em vez de rodar o arquivo. | `False` |
+| `SAIDA_SENSIVEL = True` | A saída pode ter segredo (ex.: área de transferência). A interface mostra, mas não guarda no histórico. | `False` |
 
 ### Parâmetros
 
@@ -336,9 +363,10 @@ valor chega como `None` (ou `False`, se for booleano).
 - Nunca monte uma linha de shell com os parâmetros. Passe uma lista pro
   `subprocess.run`, como no exemplo.
 
-Os exemplos (`status`, `notificar`, `travar_tela`, `abrir_url`, `screenshot`)
-estão na pasta de comandos. O `screenshot` tira um print da tela, sem
-notificação nem atalho de teclado, e devolve a imagem. O `install.sh` traz os
+Os exemplos (`status`, `notificar`, `travar_tela`, `abrir_url`, `screenshot`,
+`autodigitar`, `area_transferencia`) estão na pasta de comandos. O `screenshot`
+tira um print da tela, sem notificação nem atalho de teclado, e devolve a
+imagem. O `area_transferencia` traz o que foi copiado na máquina. O `install.sh` traz os
 exemplos novos sozinho a cada atualização, sem tocar nos que você já tem nem no
 config (então rodar `git pull && ./scripts/install.sh` já basta). Pra trocar
 os exemplos antigos pelas versões novas: `relay exemplos --atualizar` (pergunta

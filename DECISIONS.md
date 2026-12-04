@@ -921,3 +921,35 @@ processo, mas sem o plugin `playbin` do GStreamer o GTK aborta o programa
 inteiro (vimos isso no container). Agora quem toca é o `pw-play`/`paplay`
 (ou `canberra-gtk-play`, `aplay`) numa thread, e se faltar tudo a janela só
 bipa. Liga e desliga em Configurações → Autodigitar, com botão de testar.
+
+**D125. A área de transferência é lida pela libX11, no mesmo processo do print.**
+No X11 quem copiou guarda o conteúdo, e quem cola pede pelo servidor X. O
+worker `clipboard` faz esse pedido via ctypes (o que o `xclip -o` faz por
+dentro): janela escondida, `TARGETS`, `XConvertSelection` e leitura da
+propriedade, com o protocolo INCR pra conteúdo grande. Ele roda no mesmo
+processo do worker de print (o serviço `relay-print` continua com esse nome,
+pra atualização ser só `git pull && ./scripts/install.sh`). Conferido num Xvfb
+com dono GTK 4 (texto e imagem) e dono `xclip` (1,2 MB em pedaços): zero
+processo novo na leitura. O GTK 4 desse Xvfb não completou o INCR nem pro
+próprio `xclip`, então o teste de pedaços usou o `xclip` como dono.
+
+**D126. O worker de clipboard só recusa quando o X não está lá.**
+Recusar faz o agente rodar o comando (com processo). Isso só ajuda quando o
+comando tem outro caminho: Wayland (o comando usa o `wl-paste`), sem DISPLAY,
+sem libX11. Quando o X está lá mas o programa que copiou não responde em 2 s,
+ou não tem o formato pedido, o worker aceita e devolve o erro, porque o
+comando daria no mesmo. No automático, texto ganha de imagem: planilha oferece
+os dois, e quem copia uma célula quer o texto.
+
+**D127. `"cru": true` no protocolo dos workers, pra texto exato.**
+O `run_worker` põe uma quebra de linha depois de cada `saida`, o que serve pra
+mensagens mas estraga um texto copiado. Com `"cru": true` o pedaço vai do
+jeito que veio. O texto vai em pedaços de 8192 caracteres: mesmo no pior caso
+(tudo escapado como `\u0001` no JSON) a linha fica abaixo dos 64 KiB.
+
+**D128. `SAIDA_SENSIVEL` e "Copiar saída" só com o stdout.**
+A área de transferência pode ter senha. Um comando com `SAIDA_SENSIVEL = True`
+aparece na tela, mas o histórico da interface guarda só um aviso no lugar do
+stdout. O "Copiar saída" agora copia só o stdout (sem stdout, copia tudo, pra
+dar pra copiar o erro): assim o texto lido na outra máquina vem pra cá exato,
+sem o aviso de "rodei do jeito antigo" junto.
