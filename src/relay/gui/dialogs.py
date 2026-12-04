@@ -60,6 +60,7 @@ class PreferencesDialog:
         self.dialog.add(self.agent_page)
 
         self._build_claude_page()
+        self.dialog.connect("closed", self._commit_numbers)
 
         self._rows: list[tuple[Adw.PreferencesGroup, Gtk.Widget]] = []
         vm.changed.connect(self.rebuild)
@@ -115,7 +116,8 @@ class PreferencesDialog:
         group.set_description(
             "O botão 'Digitar' cifra o texto com esta senha (AES-256) e manda pro 'tttttt' "
             "da outra máquina, que abre com a mesma senha e digita imitando uma pessoa. "
-            "A velocidade e o preparo vão pro 'tttttt'."
+            "A velocidade e o preparo vão pro 'tttttt' e salvam sozinhos, como o som. "
+            "A senha salva no botão."
         )
         try:
             cur = autotype.load_settings()
@@ -145,7 +147,11 @@ class PreferencesDialog:
         test.connect("clicked", lambda *_: self.win.play_event("pronto"))
         self._tttttt_sound.add_suffix(test)
         group.add(self._tttttt_sound)
-        save = button("Salvar", "pill", "suggested-action")
+        # Salvam ao mudar (depois de preencher, pra não salvar na abertura).
+        self._tttttt_wpm.connect("notify::value", self._autosave_tttttt)
+        self._tttttt_prep.connect("notify::value", self._autosave_tttttt)
+        self._tttttt_sound.connect("notify::active", self._autosave_tttttt)
+        save = button("Salvar senha", "pill", "suggested-action")
         save.set_halign(Gtk.Align.CENTER)
         save.set_margin_top(12)
         save.connect("clicked", self._save_tttttt)
@@ -198,6 +204,24 @@ class PreferencesDialog:
             self.toast(f"Não consegui salvar ({e})")
             return
         self.toast("Chave salva" if key else "Chave removida")
+
+    def _autosave_tttttt(self, *_):
+        """Velocidade, preparo e som: salva na hora, sem mexer na senha salva."""
+        from ..core import autotype
+
+        try:
+            autotype.update_settings(
+                wpm=int(self._tttttt_wpm.get_value()),
+                prep=int(self._tttttt_prep.get_value()),
+                som=self._tttttt_sound.get_active(),
+            )
+        except Exception as e:
+            self.toast(f"Não consegui salvar ({e})")
+
+    def _commit_numbers(self, *_):
+        # Número digitado sem Enter só vira valor no update(); fechando a janela, confirma.
+        for spin in (self._tttttt_wpm, self._tttttt_prep):
+            spin.update()
 
     def _save_tttttt(self, *_):
         from ..core import autotype

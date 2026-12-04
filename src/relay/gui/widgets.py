@@ -302,6 +302,7 @@ class FormView:
             if f.kind in ("texto", "inteiro_opcional", "segredo"):
                 out[f.name] = w.get_text()
             elif f.kind == "inteiro":
+                w.update()  # número digitado e ainda não confirmado (sem Enter) também vale
                 out[f.name] = round(w.get_value())
             elif f.kind == "booleano":
                 out[f.name] = w.get_active()

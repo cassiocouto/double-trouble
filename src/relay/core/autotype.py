@@ -21,7 +21,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import paths
@@ -94,6 +94,43 @@ def save_settings(s: AutotypeSettings, path: Path | None = None) -> None:
     paths.ensure_private_dir(path.parent)
     data = {"senha": s.senha, "wpm": s.wpm, "prep": s.prep, "som": s.som}
     write_private(path, json.dumps(data) + "\n", mode=0o600)
+
+
+def update_settings(path: Path | None = None, **changes) -> AutotypeSettings:
+    """Troca só os campos dados (o resto fica como está) e salva. Devolve o que ficou."""
+    cur = load_settings(path)
+    new = replace(cur, **changes)
+    if new != cur:
+        save_settings(new, path)
+    return new
+
+
+def form_defaults(path: Path | None = None) -> dict[str, int]:
+    """O preparo e a velocidade salvos, pra começar o formulário do autodigitar com eles."""
+    s = load_settings(path)
+    return {"prep": s.prep, "wpm": s.wpm}
+
+
+def remember_form(values: dict, path: Path | None = None) -> bool:
+    """Guarda o preparo e a velocidade que a pessoa pôs no formulário. True se mudou algo.
+
+    Valor fora da faixa ou que não é número é ignorado (o formulário reclama dele).
+    """
+    changes = {}
+    for key, lo, hi in (("prep", MIN_PREP, MAX_PREP), ("wpm", MIN_WPM, MAX_WPM)):
+        v = values.get(key)
+        if isinstance(v, bool):
+            continue
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            continue
+        if n == v and lo <= n <= hi:
+            changes[key] = n
+    if not changes:
+        return False
+    before = load_settings(path)
+    return update_settings(path, **changes) != before
 
 
 # Igual ao TIMEOUT do comando autodigitar (o teto do agente): serve pra avisar se

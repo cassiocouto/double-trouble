@@ -210,17 +210,23 @@ class RunVM:
         previous_values: dict | None = None,
         clock: Callable[[], float] = time.monotonic,
         on_finished: Callable[[str], None] | None = None,
+        defaults: dict | None = None,
+        private_fields: tuple[str, ...] = (),
     ):
         self.service = service
         self.machine = machine
         self.command = command
         self.on_finished = on_finished  # recebe o estado final ("ok", "falhou", "erro"...)
+        # Campos que o histórico guarda como *** (ex.: o texto já cifrado do autodigitar).
+        self.private_fields = private_fields
         self.form = FormModel(command)
         self.history = history
         self.notifier = notifier
         self.is_focused = is_focused
         self.clock = clock
-        self.values = self.form.initial_values(previous_values)
+        # Os padrões salvos (ex.: preparo e velocidade do autodigitar) valem
+        # onde a execução anterior não diz nada.
+        self.values = self.form.initial_values({**(defaults or {}), **(previous_values or {})})
         self.state = self.READY if self.form.runnable else self.FAILED
         self.message = ""
         if not self.form.runnable:
@@ -296,7 +302,11 @@ class RunVM:
         self.started_at = self.clock()
         self.ended_at = None
         if self.history:
-            self._row = self.history.start(self.machine, self.command["nome"], remember_values(self.form, params, args))
+            stored = remember_values(self.form, params, args)
+            for name in self.private_fields:
+                if name in stored:
+                    stored[name] = "***"
+            self._row = self.history.start(self.machine, self.command["nome"], stored)
         self.changed.emit()
         self.handle = self.service.run(
             self.machine,

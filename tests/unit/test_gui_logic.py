@@ -728,3 +728,32 @@ def test_copy_output_takes_the_exact_stdout(ctx, tmp_path):
     # Sem stdout, copia tudo (pra dar pra copiar a mensagem de erro).
     run.output = [("stderr", "deu ruim\n")]
     assert run.copy_text() == "deu ruim\n"
+
+
+TYPING = """PARAMETROS = [
+    {"nome": "texto", "tipo": "texto", "obrigatorio": True},
+    {"nome": "prep", "tipo": "inteiro", "min": 1, "max": 600, "padrao": 60},
+    {"nome": "wpm", "tipo": "inteiro", "min": 20, "max": 400, "padrao": 110},
+]
+print("ok")
+"""
+
+
+def test_saved_defaults_win_over_the_command_defaults(ctx, tmp_path):
+    run, _ = make_run(ctx, "digita", TYPING, tmp_path, defaults={"prep": 15, "wpm": 75})
+    assert run.values["prep"] == 15 and run.values["wpm"] == 75
+    # Repetir do histórico usa os valores daquela vez.
+    again, _ = make_run(ctx, "digita", TYPING, tmp_path, defaults={"prep": 15}, previous_values={"prep": 5})
+    assert again.values["prep"] == 5 and again.values["wpm"] == 110
+
+
+def test_private_fields_are_stored_as_stars_and_never_refilled(ctx, tmp_path):
+    _, loop, _, _ = ctx
+    run, store = make_run(ctx, "digita", TYPING, tmp_path, private_fields=("texto",))
+    values = run.form.initial_values()
+    values["texto"] = "U2FsdGVkX1-texto-cifrado"
+    run.request_run(values)
+    loop.pump(lambda: run.state != RunVM.RUNNING)
+    [entry] = store.list()
+    assert entry.values["texto"] == "***" and entry.values["prep"] == 60
+    assert run.form.initial_values(entry.values)["texto"] == ""
