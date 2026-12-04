@@ -1115,10 +1115,7 @@ class FilesPage:
             self.tgroup.remove(r)
         self.transfer_rows = {}
         for t in self.vm.transfers:
-            r = Adw.ActionRow()
-            r.set_use_markup(False)
-            r.set_title(t.title)
-            r.set_subtitle(t.subtitle)
+            r = row(t.title, t.subtitle)
             r.set_subtitle_lines(2)
             bar = Gtk.ProgressBar()
             bar.set_valign(Gtk.Align.CENTER)
