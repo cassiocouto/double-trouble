@@ -292,6 +292,7 @@ class RunPage:
         spacer.set_hexpand(True)
         out_head.append(spacer)
         copy = button("Copiar saída", "flat")
+        copy.set_tooltip_text("Copia o texto que o comando mandou (o stdout), sem os avisos")
         copy.connect("clicked", self._copy)
         out_head.append(copy)
         box.append(out_head)
@@ -375,7 +376,7 @@ class RunPage:
         return {**values, "texto": cifrado}
 
     def _copy(self, *_):
-        copy_to_clipboard(self.page, self.vm.output_text())
+        copy_to_clipboard(self.page, self.vm.copy_text())
         self.win.toast("Saída copiada")
 
     def _confirm(self, question: str) -> None:

@@ -700,3 +700,31 @@ def test_capture_edit_block_by_hand(ctx):
     vm = CaptureVM(service, lambda *a: "")
     vm.set_block("texto editado à mão")
     assert vm.block == "texto editado à mão" and vm.has_text
+
+
+SENSITIVE = 'SAIDA_SENSIVEL = True\nimport sys\nprint("segredo123", end="")\nprint("um aviso", file=sys.stderr)\n'
+
+
+def test_sensitive_output_is_shown_but_never_stored(ctx, tmp_path):
+    from relay.gui.viewmodels import SENSITIVE_NOT_KEPT
+
+    _, loop, _, _ = ctx
+    run, store = make_run(ctx, "area", SENSITIVE, tmp_path)
+    run.request_run(run.form.initial_values())
+    loop.pump(lambda: run.state != RunVM.RUNNING)
+    assert run.state == RunVM.DONE
+    assert run.stream_text("stdout") == "segredo123"
+    [entry] = store.list()
+    assert entry.stdout == SENSITIVE_NOT_KEPT and "segredo123" not in entry.stderr
+    assert "um aviso" in entry.stderr
+
+
+def test_copy_output_takes_the_exact_stdout(ctx, tmp_path):
+    _, loop, _, _ = ctx
+    run, _ = make_run(ctx, "area", SENSITIVE, tmp_path)
+    run.request_run(run.form.initial_values())
+    loop.pump(lambda: run.state != RunVM.RUNNING)
+    assert run.copy_text() == "segredo123"
+    # Sem stdout, copia tudo (pra dar pra copiar a mensagem de erro).
+    run.output = [("stderr", "deu ruim\n")]
+    assert run.copy_text() == "deu ruim\n"

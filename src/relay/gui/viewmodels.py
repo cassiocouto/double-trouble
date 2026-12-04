@@ -188,6 +188,10 @@ class CommandsVM:
 # Executar
 
 
+# O que fica no histórico no lugar da saída de um comando SAIDA_SENSIVEL.
+SENSITIVE_NOT_KEPT = "(saída não guardada: este comando pode trazer senha, como a área de transferência)"
+
+
 class RunVM:
     READY = "pronto"
     CONFIRMING = "confirmando"
@@ -397,7 +401,7 @@ class RunVM:
             state=state,
             code=r.get("codigo") if isinstance(r.get("codigo"), int) else None,
             duration=r.get("duracao") if isinstance(r.get("duracao"), (int, float)) else self.elapsed(),
-            stdout=self.stream_text("stdout"),
+            stdout=SENSITIVE_NOT_KEPT if self.command.get("saida_sensivel") else self.stream_text("stdout"),
             stderr=self.stream_text("stderr"),
             truncated=bool(r.get("truncado")),
             error=error,
@@ -448,6 +452,10 @@ class RunVM:
 
     def output_text(self) -> str:
         return "".join(t for _, t in self.output)
+
+    def copy_text(self) -> str:
+        """O que o "Copiar saída" leva: o stdout exato, sem avisos. Sem stdout, tudo (pra copiar o erro)."""
+        return self.stream_text("stdout") or self.output_text()
 
 
 # ==========================================================================
