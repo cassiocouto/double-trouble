@@ -29,7 +29,7 @@ O Tailscale é a primeira camada: só máquinas do seu tailnet chegam na porta,
 e o tráfego vai cifrado pelo WireGuard. O relay **não confia** só nisso. Ele
 assume que um dispositivo do tailnet pode ser hostil.
 
-## As 12 regras e como cada uma é garantida
+## As 13 regras e como cada uma é garantida
 
 **1. Só arquivos da pasta de comandos.**
 Não existe ação de "rodar código", nem shell, nem comando digitado. O nome
@@ -145,6 +145,36 @@ assim que o texto da área de transferência chega exato, em pedaços), e passa
 pelos mesmos limites.
 Testes: `tests/agent/test_workers.py`, `tests/unit/test_print_worker.py`,
 `tests/unit/test_clipboard_worker.py`.
+
+**13. Arquivos só dentro da Downloads, sem sobrescrever nada.**
+As ações `arquivos`, `baixar` e `enviar` só enxergam a pasta Downloads do
+usuário do agente (a do `user-dirs.dirs`, e só se ela estiver dentro da home e
+não for a home inteira; senão `~/Downloads`). O caminho vem sempre relativo a
+ela: `/` no começo, `..`, `.`, parte vazia, byte nulo e nome com mais de 255
+bytes são recusados. Cada pasta do caminho é aberta a partir da anterior com
+`O_NOFOLLOW` (`openat`), então **nenhum link simbólico** leva pra fora, nem no
+meio do caminho. Só a própria Downloads pode ser um link. Só **arquivo comum**
+vai (pasta, link, fifo, socket e device ficam de fora, e o `O_NONBLOCK` não
+deixa um fifo travar nada), até **1 GiB**.
+Receber nunca sobrescreve: o arquivo chega num temporário escondido (`O_EXCL`,
+modo 600) e só ganha o nome no fim, depois do tamanho e do **sha256** baterem.
+O nome final é reservado com `O_CREAT|O_EXCL|O_NOFOLLOW` antes de trocar, então
+nem um arquivo nem um link com o mesmo nome são tocados (vira `nome (2).ext`).
+Qualquer erro, prazo estourado (60 s por pedaço) ou conexão caída apaga o
+temporário. O espaço livre é conferido antes (com 64 MiB de folga, e somando
+o que já está chegando), e no máximo 4 arquivos andam ao mesmo tempo.
+Os pedaços que o controlador manda depois do pedido são assinados com um
+rótulo próprio de envio (não valem como pedido nem como resposta), levam o
+nonce do pedido e um `seq` próprio. Pedaço trocado, repetido, fora de ordem,
+de outro pedido ou maior que 512 KiB: o agente recusa, apaga o temporário e
+fecha.
+O controlador se protege do mesmo jeito: grava na Downloads dele, só com o
+nome que pediu, sem sobrescrever, confere tamanho e sha256, e apaga o que
+estava pela metade se algo der errado ou você cancelar.
+Cada controlador pareado tem acesso por padrão. Pra tirar:
+`relay agente arquivos <nome> desligar`. A auditoria registra o que foi
+baixado e o que chegou (caminho, tamanho e quem), nunca o conteúdo.
+Testes: `tests/unit/test_files.py`, `tests/agent/test_files_transfer.py`.
 
 ## Pareamento
 
@@ -280,6 +310,17 @@ Isso é defesa em profundidade, não uma caixa fechada. Um comando aprovado
 pode fazer tudo que o seu usuário faz (é pra isso que ele existe). Por
 exemplo, `detach()` usa o `systemd-run --user` pra abrir um programa fora das
 regras do agente.
+
+## Arquivos
+
+A pasta Downloads costuma ter coisa pessoal (extrato, documento escaneado).
+Por isso a transferência só existe entre máquinas **pareadas**, e cada uma
+pode desligar o acesso da outra (`relay agente arquivos <nome> desligar`).
+Ela não abre nenhuma porta nova: usa a mesma porta do agente, só no IP do
+Tailscale, com as mesmas checagens de antes (regras 3, 4, 5 e 11). Nada fora
+da Downloads aparece, nem por link simbólico. Quem já tem o segredo do
+pareamento (pegou o controlador) consegue ler e escrever na Downloads da
+outra, mas nunca sobrescrever um arquivo que já está lá.
 
 ## O que fica de fora
 

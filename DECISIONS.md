@@ -963,3 +963,46 @@ velocidade, preparo e som salvam ao mudar (o botão ficou só pra senha), e
 fechar a janela confirma um número digitado sem Enter. De quebra, o histórico
 guarda o texto do autodigitar como `***`: ele vai cifrado, e repetir do
 histórico cifraria o cifrado, e o tttttt digitaria lixo.
+
+## Passar arquivos entre as máquinas
+
+**D130. Arquivos pelo agente, só na Downloads (regra 13).**
+Em vez de ler arquivos copiados da área de transferência (que só tem o
+endereço do arquivo, não os bytes), a transferência virou três ações do
+agente: `arquivos`, `baixar` e `enviar`. Só a Downloads, e subpastas, porque é
+onde a gente põe o que vai passar de uma máquina pra outra, e porque uma pasta
+só é fácil de explicar e de testar. Caminho sempre relativo, cada pasta aberta
+com `openat` + `O_NOFOLLOW`: um link simbólico pra `~/.ssh` dentro da Downloads
+não vira atalho.
+
+**D131. Nunca sobrescrever, e só aparecer inteiro.**
+O arquivo chega num temporário escondido e só ganha nome depois do sha256
+bater. O nome final é reservado com `O_EXCL` e o temporário vai pro lugar dele
+com `rename`: nem um arquivo nem um link com o mesmo nome são tocados, e dois
+envios com o mesmo nome ao mesmo tempo viram `nome.ext` e `nome (2).ext`.
+Assim um envio cortado, cancelado ou adulterado nunca deixa um arquivo pela
+metade nem estraga um que já existia.
+
+**D132. Pedaços do envio com rótulo próprio, no mesmo socket.**
+Abrir um canal novo pra os bytes seria outra porta pra proteger. Os pedaços
+vão na mesma conexão do pedido, assinados com a mesma chave mas com o rótulo
+`relay/2 envio`, o nonce do pedido e um `seq` próprio: não dá pra reaproveitar
+um pedaço em outro envio, nem fazer ele passar por pedido ou resposta. Base64
+em JSON custa um terço a mais de bytes, mas mantém um formato só no protocolo
+inteiro. Mediu ~30 MiB/s com os dois lados no mesmo processo (1 GiB em menos de
+um minuto), suficiente pra demo e teste.
+
+**D133. 1 GiB, 4 de cada vez, e acesso pra todo controlador pareado.**
+1 GiB cobre vídeo de demo e build, e segura o pior caso de um disco enchendo
+(o espaço livre é conferido antes, com 64 MiB de folga e somando o que já está
+chegando). Quatro transferências por agente e duas por janela deixam o resto
+(comandos, ping) respondendo. Toda máquina pareada já pode rodar qualquer
+comando, então o acesso à Downloads vem ligado. `relay agente arquivos <nome>
+desligar` tira, e vale na hora.
+
+**D134. Cancelar vale mesmo com tudo no buffer.**
+Num arquivo pequeno o agente já mandou tudo antes do cancelar chegar, e só
+fechar o socket não bastava: os dados estavam no buffer do sistema e o download
+acabava. O cliente agora confere o cancelamento a cada pedaço. Fechar a janela
+com algo indo ou vindo pergunta antes, e confirmar apaga o que estava pela
+metade.
