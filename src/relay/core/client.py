@@ -287,6 +287,8 @@ class Client:
                     on_progress(0, incoming.size)
                 done = 0
                 for frame in frames:
+                    if self._aborted:  # o resto pode já estar no buffer do sistema: para aqui mesmo
+                        raise Cancelled("download cancelado")
                     tipo = frame.get("tipo")
                     if tipo == "pedaco":
                         data64 = frame.get("dados64")

@@ -32,6 +32,12 @@ def when(ts: object) -> str:
     return time.strftime("%d/%m/%Y %H:%M", time.localtime(ts))
 
 
+def short_home(path: str) -> str:
+    """/home/cass/Downloads/x -> ~/Downloads/x (só pra mostrar)."""
+    home = str(Path.home())
+    return "~" + path[len(home) :] if home != "/" and (path == home or path.startswith(home + "/")) else path
+
+
 def item_subtitle(item: dict) -> str:
     parts = []
     if item.get("tipo") == "pasta":
@@ -42,6 +48,27 @@ def item_subtitle(item: dict) -> str:
     if stamp:
         parts.append(stamp)
     return " · ".join(parts)
+
+
+_ICONS = {
+    "package-x-generic-symbolic": (".zip", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".7z", ".rar", ".tar", ".deb"),
+    "image-x-generic-symbolic": (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".heic"),
+    "video-x-generic-symbolic": (".mp4", ".mkv", ".webm", ".mov", ".avi"),
+    "audio-x-generic-symbolic": (".mp3", ".ogg", ".oga", ".wav", ".flac", ".m4a", ".opus"),
+    "x-office-document-symbolic": (".pdf", ".doc", ".docx", ".odt", ".txt", ".md", ".rtf"),
+    "x-office-spreadsheet-symbolic": (".xls", ".xlsx", ".ods", ".csv"),
+}
+
+
+def icon_for(item: dict) -> str:
+    """Ícone simbólico pelo tipo (pasta) ou pela extensão. Só aparência, nada depende disso."""
+    if item.get("tipo") == "pasta":
+        return "folder-symbolic"
+    name = str(item.get("nome", "")).lower()
+    for icon, exts in _ICONS.items():
+        if name.endswith(exts):
+            return icon
+    return "text-x-generic-symbolic"
 
 
 @dataclass
@@ -81,7 +108,7 @@ class Transfer:
         if self.state == FAILED:
             return self.error
         if self.direction == DOWNLOAD:
-            return f"salvo em {self.result}"
+            return f"salvo em {short_home(self.result)}"
         where = "/".join(x for x in ("Downloads", self.remote, self.result) if x)
         return f"chegou lá em {where}"
 
@@ -122,6 +149,17 @@ class FilesVM:
     @property
     def where(self) -> str:
         return "/".join([self.root_name, *self.parts])
+
+    def count_text(self) -> str:
+        folders = sum(1 for i in self.items if i.get("tipo") == "pasta")
+        parts = []
+        if folders:
+            parts.append(f"{folders} pasta" + ("s" if folders > 1 else ""))
+        rest = len(self.items) - folders
+        if rest:
+            parts.append(f"{rest} arquivo" + ("s" if rest > 1 else ""))
+        out = " e ".join(parts) or "nada"
+        return out + (" (só os primeiros, a pasta tem mais)" if self.cut else "")
 
     def breadcrumbs(self) -> list[tuple[str, int]]:
         return [(self.root_name, 0)] + [(p, i + 1) for i, p in enumerate(self.parts)]

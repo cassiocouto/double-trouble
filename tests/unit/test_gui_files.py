@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 
@@ -88,7 +89,7 @@ def test_download_goes_to_local_downloads(ctx):
     assert loop.pump(settled(vm))
     assert t.state == DONE
     assert (here / "doc.pdf").read_bytes() == (h.dl / "doc.pdf").read_bytes()
-    assert t.subtitle == f"salvo em {here / 'doc.pdf'}"
+    assert t.subtitle == f"salvo em {transfer.short_home(str(here / 'doc.pdf'))}"
     assert t.fraction == 1.0
     assert any("doc.pdf salvo em" in n for n in notices)
     assert vm.download("nao-existe") is None
@@ -163,6 +164,13 @@ def test_failed_upload_shows_reason(ctx, tmp_path, monkeypatch):
 def test_shutdown_aborts_transfers(ctx, monkeypatch):
     h, loop, vm, here, _ = ctx
     monkeypatch.setattr(files, "CHUNK", 1024)
+    real_read = files.read_exact
+
+    def slow_read(fd, n):  # o agente lê devagar: o download não acaba antes do fechar
+        time.sleep(0.002)
+        return real_read(fd, n)
+
+    monkeypatch.setattr(files, "read_exact", slow_read)
     (h.dl / "grande.bin").write_bytes(os.urandom(2_000_000))
     vm.load()
     loop.pump(settled(vm))
@@ -175,3 +183,21 @@ def test_shutdown_aborts_transfers(ctx, monkeypatch):
     assert wait_until(lambda: vm.service.active_transfers() == 0)
     assert wait_until(lambda: not [n for n in os.listdir(here) if n.startswith(files.TEMP_PREFIX)])
     assert not (here / "grande.bin").exists()
+
+
+def test_icons():
+    assert transfer.icon_for({"tipo": "pasta", "nome": "x.zip"}) == "folder-symbolic"
+    assert transfer.icon_for({"tipo": "arquivo", "nome": "A.TAR.GZ"}) == "package-x-generic-symbolic"
+    assert transfer.icon_for({"tipo": "arquivo", "nome": "foto.JPG"}) == "image-x-generic-symbolic"
+    assert transfer.icon_for({"tipo": "arquivo", "nome": "sem-extensao"}) == "text-x-generic-symbolic"
+
+
+def test_count_text_and_short_home(tmp_path, monkeypatch):
+    vm = FilesVM(None, "x")
+    vm.items = [{"nome": "a", "tipo": "pasta"}, {"nome": "b", "tipo": "arquivo"}, {"nome": "c", "tipo": "arquivo"}]
+    assert vm.count_text() == "1 pasta e 2 arquivos"
+    vm.cut = True
+    assert vm.count_text().endswith("(só os primeiros, a pasta tem mais)")
+    monkeypatch.setenv("HOME", str(tmp_path / "eu"))
+    assert transfer.short_home(str(tmp_path / "eu" / "Downloads" / "a.zip")) == "~/Downloads/a.zip"
+    assert transfer.short_home(str(tmp_path / "eu2" / "a.zip")) == str(tmp_path / "eu2" / "a.zip")

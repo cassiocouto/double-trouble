@@ -20,7 +20,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GObject  # noqa: E402
 
 from .history import Entry  # noqa: E402
-from .pages import CapturePage, CommandsPage, HistoryEntryPage, HistoryPage, RunPage  # noqa: E402
+from .pages import CapturePage, CommandsPage, FilesPage, HistoryEntryPage, HistoryPage, RunPage  # noqa: E402
+from .transfer import CANCELLED, DONE, DOWNLOAD, FAILED, GOING, UPLOAD, WAITING, FilesVM, Transfer  # noqa: E402
 from .viewmodels import CommandsVM, PairAgentVM, PairControllerVM, RunVM  # noqa: E402
 
 # PNG 1x1 de verdade, pra o Gdk.Texture conseguir carregar na checagem.
@@ -136,6 +137,48 @@ def run_checks(win) -> list[tuple[str, str | None]]:
         page._refresh()
         assert page.vm.snippets == 2
 
+    def files_page() -> None:
+        vm = FilesVM(win.service, "maquina-de-teste")
+        page = FilesPage(win, vm)
+        vm.loading = True
+        vm.changed.emit()
+        vm.loading = False
+        vm.parts = ["fotos", "um nome <com> & marcação bem comprido pra caber"]
+        vm.items = [
+            {"nome": "2026", "tipo": "pasta", "modificado": time.time()},
+            {"nome": "praia <1>.jpg", "tipo": "arquivo", "tamanho": 2_500_000, "modificado": time.time()},
+            {"nome": "backup.tar.gz", "tipo": "arquivo", "tamanho": 0},
+        ]
+        vm.cut = True
+        vm.changed.emit()
+        vm.items = []
+        vm.changed.emit()
+        vm.error = "a pasta <x> não existe"
+        vm.changed.emit()
+        vm.error = ""
+        samples = []
+        for direction, state in (
+            (DOWNLOAD, WAITING),
+            (DOWNLOAD, GOING),
+            (DOWNLOAD, DONE),
+            (UPLOAD, GOING),
+            (UPLOAD, DONE),
+            (UPLOAD, FAILED),
+            (UPLOAD, CANCELLED),
+        ):
+            t = Transfer(direction, f"arquivo-{state}.zip", "fotos", state=state, done=1000, total=4000)
+            t.result, t.error = "~/Downloads/arquivo <1>.zip", "não tem espaço <lá>"
+            samples.append(t)
+        vm.transfers = samples
+        vm.transfers_changed.emit()
+        samples[1].done = 3000
+        vm.progress.emit(samples[1])
+        page._drag_enter()
+        page.drop_box.set_visible(False)
+        vm.transfers = []
+        vm.transfers_changed.emit()
+        vm.notice.emit("aviso de exemplo")
+
     def confirm_dialog() -> None:
         d = Adw.AlertDialog.new("Rodar “tudo” em maquina-de-teste?", "Este comando pede confirmação.")
         d.add_response("nao", "Não rodar")
@@ -209,6 +252,7 @@ def run_checks(win) -> list[tuple[str, str | None]]:
     for cmd in SAMPLE_COMMANDS:
         step(f"tela de executar ({cmd['nome']})", run_page(cmd))
     step("ler tela (OCR)", capture)
+    step("arquivos (Downloads de lá)", files_page)
     step("diálogo de confirmação", confirm_dialog)
     step("histórico", history)
     step("configurações", preferences)

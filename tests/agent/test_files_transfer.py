@@ -569,3 +569,19 @@ def test_client_refuses_parts_that_do_not_match(remote, here):
     with pytest.raises(RelayError, match="pedaços"):
         remote.client().download("x.txt", here)
     assert list(here.iterdir()) == []
+
+
+def test_cancel_wins_even_if_everything_is_already_buffered(remote, here):
+    """Arquivo pequeno chega inteiro no buffer antes do cancelar: mesmo assim não fica nada."""
+    (remote.dl / "x.bin").write_bytes(os.urandom(200_000))
+    client = remote.client()
+    seen = []
+
+    def progress(done, total):
+        seen.append(done)
+        if done == 0:
+            client.abort()
+
+    with pytest.raises(Cancelled):
+        client.download("x.bin", here, on_progress=progress)
+    assert list(here.iterdir()) == []

@@ -73,6 +73,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.machines.reload()
         self.machines.refresh()
         self._timer = GLib.timeout_add_seconds(REFRESH_SECONDS, self._auto_refresh)
+        self._close_confirmed = False
         self.connect("close-request", self._on_close)
 
     # -- tamanho da janela --------------------------------------------------
@@ -139,6 +140,14 @@ class MainWindow(Adw.ApplicationWindow):
         )
         vm.changed.connect(lambda: self.history_vm.reload() if vm.state in (RunVM.DONE, RunVM.FAILED) else None)
         self._push(RunPage(self, vm))
+
+    def show_files(self, machine: str) -> None:
+        from .pages import FilesPage
+        from .transfer import FilesVM
+
+        vm = FilesVM(self.service, machine)
+        self._push(FilesPage(self, vm))
+        vm.load()
 
     def show_capture(self, machine: str, prefill: bytes | None = None) -> None:
         from .pages import CapturePage
@@ -255,6 +264,9 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def _on_close(self, *_args) -> bool:
+        if self.service.active_transfers() and not self._close_confirmed:
+            self._ask_close()
+            return True  # fica aberta até responder
         self._save_size()
         if self._timer:
             GLib.source_remove(self._timer)
@@ -262,6 +274,25 @@ class MainWindow(Adw.ApplicationWindow):
         self.service.shutdown()
         self.history.close()
         return False
+
+    def _ask_close(self) -> None:
+        dialog = Adw.AlertDialog.new(
+            "Tem arquivo indo ou vindo",
+            "Fechar agora cancela a transferência. O que estava pela metade é apagado, nada fica quebrado.",
+        )
+        dialog.add_response("ficar", "Continuar")
+        dialog.add_response("fechar", "Fechar e cancelar")
+        dialog.set_response_appearance("fechar", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("ficar")
+        dialog.set_close_response("ficar")
+
+        def answered(_d, resp: str) -> None:
+            if resp == "fechar":
+                self._close_confirmed = True
+                self.close()
+
+        dialog.connect("response", answered)
+        dialog.present(self)
 
 
 def build_about(win: Gtk.Window) -> Adw.AboutDialog:
