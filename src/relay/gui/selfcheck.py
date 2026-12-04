@@ -173,6 +173,7 @@ def run_checks(win) -> list[tuple[str, str | None]]:
         prefs = PreferencesDialog(win, win.settings)
         prefs.rebuild()
         prefs.toast("teste")
+        prefs._commit_numbers()  # SpinRow.update(): sem número digitado pendente, não salva nada
 
     def pairing_dialogs() -> None:
         from .dialogs import PairAgentDialog, PairControllerDialog

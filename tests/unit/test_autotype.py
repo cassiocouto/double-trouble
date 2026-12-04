@@ -118,3 +118,45 @@ def test_roundtrip_with_real_openssl():
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout.decode() == texto
+
+
+def test_update_settings_keeps_the_rest(tmp_path):
+    p = tmp_path / "tttttt.json"
+    autotype.save_settings(autotype.AutotypeSettings(senha="segredo", wpm=90, prep=45, som=False), path=p)
+    s = autotype.update_settings(p, prep=20)
+    assert s == autotype.AutotypeSettings(senha="segredo", wpm=90, prep=20, som=False)
+    assert autotype.load_settings(path=p) == s
+
+
+def test_form_starts_with_the_saved_prep_and_speed(tmp_path):
+    p = tmp_path / "tttttt.json"
+    assert autotype.form_defaults(p) == {"prep": autotype.DEFAULT_PREP, "wpm": autotype.DEFAULT_WPM}
+    autotype.save_settings(autotype.AutotypeSettings(senha="x", wpm=75, prep=15), path=p)
+    assert autotype.form_defaults(p) == {"prep": 15, "wpm": 75}
+
+
+def test_remember_form_keeps_what_was_typed(tmp_path):
+    p = tmp_path / "tttttt.json"
+    autotype.save_settings(autotype.AutotypeSettings(senha="segredo"), path=p)
+    assert autotype.remember_form({"texto": "oi", "prep": 10, "wpm": 80}, p) is True
+    s = autotype.load_settings(path=p)
+    assert (s.prep, s.wpm, s.senha) == (10, 80, "segredo")
+    # Igual ao salvo: não muda nada.
+    assert autotype.remember_form({"prep": 10, "wpm": 80}, p) is False
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"prep": 0, "wpm": 9999},  # fora da faixa: o formulário reclama, não guarda
+        {"prep": "abc", "wpm": None},
+        {"prep": True, "wpm": 2.5},
+        {},
+    ],
+)
+def test_remember_form_ignores_bad_values(tmp_path, values):
+    p = tmp_path / "tttttt.json"
+    autotype.save_settings(autotype.AutotypeSettings(senha="x", wpm=90, prep=45), path=p)
+    assert autotype.remember_form(values, p) is False
+    s = autotype.load_settings(path=p)
+    assert (s.prep, s.wpm) == (45, 90)

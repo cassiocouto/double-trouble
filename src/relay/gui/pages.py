@@ -5,6 +5,7 @@ Cada tela só desenha o view-model e repassa cliques. Nenhuma regra mora aqui.
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 import gi
@@ -305,6 +306,9 @@ class RunPage:
 
         self.page = page(c["nome"], scrolled(box, max_width=1200))
         self.page.connect("hidden", lambda *_: self._stop_ticker())
+        if c.get("nome") == "autodigitar":
+            # Saiu da tela sem rodar: o preparo e a velocidade ficam guardados mesmo assim.
+            self.page.connect("hidden", lambda *_: self._remember_autotype(self.form.values()))
 
         vm.changed.connect(self.refresh)
         vm.output_added.connect(self.output.append)
@@ -338,9 +342,19 @@ class RunPage:
         on_read = (lambda img: self.win.show_capture(self.vm.machine, prefill=img)) if is_image else None
         self.image.show(data, is_image, suggested_name=self.vm.command["nome"], on_read=on_read)
 
+    def _remember_autotype(self, values: dict) -> None:
+        """Guarda o preparo e a velocidade do formulário pra próxima vez (e pro 'Ler tela')."""
+        from ..core import autotype
+
+        try:
+            autotype.remember_form(values)
+        except Exception as e:  # config quebrado: não guarda, mas não atrapalha
+            print(f"relay-gui: não guardei o preparo e a velocidade ({e})", file=sys.stderr, flush=True)
+
     def _run(self) -> None:
         values = self.form.values()
         if self.vm.command.get("nome") == "autodigitar":
+            self._remember_autotype(values)
             values = self._encrypt_autotype(values)
             if values is None:
                 return

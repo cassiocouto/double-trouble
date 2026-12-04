@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sys
 
 import gi
 
@@ -114,6 +115,15 @@ class MainWindow(Adw.ApplicationWindow):
         return vm
 
     def show_run(self, machine: str, command: dict, previous: dict | None = None) -> None:
+        from ..core import autotype
+
+        typing = command.get("nome") == "autodigitar"
+        defaults = None
+        if typing:
+            try:
+                defaults = autotype.form_defaults()  # o preparo e a velocidade da última vez
+            except Exception as e:  # config quebrado: fica com o padrão do comando
+                print(f"relay-gui: não li o config do autodigitar ({e})", file=sys.stderr, flush=True)
         vm = RunVM(
             self.service,
             machine,
@@ -122,7 +132,10 @@ class MainWindow(Adw.ApplicationWindow):
             notifier=self.notify_desktop,
             is_focused=self.is_active,
             previous_values=previous,
-            on_finished=self.autotype_finished if command.get("nome") == "autodigitar" else None,
+            on_finished=self.autotype_finished if typing else None,
+            defaults=defaults,
+            # O texto vai cifrado: guardar e reaproveitar ele faria o tttttt digitar o cifrado.
+            private_fields=("texto",) if typing else (),
         )
         vm.changed.connect(lambda: self.history_vm.reload() if vm.state in (RunVM.DONE, RunVM.FAILED) else None)
         self._push(RunPage(self, vm))
