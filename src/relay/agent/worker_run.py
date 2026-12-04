@@ -68,10 +68,11 @@ def run_worker(
             msg = conn.read_message(deadline, cancel)
             if msg is None:
                 return result(codigo=None, erro="o worker fechou a conexão antes de terminar"), None, None
+            end = "" if msg.get("cru") is True else "\n"
             if isinstance(msg.get("saida"), str):
-                out.emit("stdout", msg["saida"] + "\n")
+                out.emit("stdout", msg["saida"] + end)
             elif isinstance(msg.get("erro_saida"), str):
-                out.emit("stderr", msg["erro_saida"] + "\n")
+                out.emit("stderr", msg["erro_saida"] + end)
             elif msg.get("fim") is True:
                 break
             # Chave desconhecida: ignora (versão mais nova do worker).

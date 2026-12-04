@@ -1,6 +1,9 @@
 """Worker 'print': fica de pé e tira o print do X11 quando o agente pede.
 
 Roda como serviço de usuário (relay-print.service, ligado à sessão gráfica).
+O mesmo processo também atende o worker 'clipboard' (workers/clipboard.py),
+que lê a área de transferência.
+
 Quando o comando 'screenshot' é pedido, o agente conecta no socket deste
 worker em vez de rodar o comando, e o print sai daqui mesmo, sem nenhum
 processo novo na máquina (nem o Python do comando, nem o scrot).
@@ -42,25 +45,24 @@ def wayland(env=os.environ) -> bool:
     return kind == "wayland" or (kind != "x11" and bool(env.get("WAYLAND_DISPLAY")))
 
 
-class PrintWorker:
-    def __init__(
-        self,
-        grab: Callable[[bool], x11.Shot] = x11.capture,
-        refresh_env: Callable[[], dict[str, str]] | None = None,
-        max_bytes: int = MAX_ARTIFACT_BYTES,
-    ):
-        self.grab = grab
+class EnvRefresher:
+    """Relê DISPLAY e cia. do systemd quando o X falha (a sessão pode ter mudado).
+
+    No máximo uma consulta por minuto, dividida entre os workers do processo.
+    """
+
+    def __init__(self, refresh_env: Callable[[], dict[str, str]] | None):
         self.refresh_env = refresh_env
-        self.max_bytes = max_bytes
-        self._last_refresh = float("-inf")
+        self._last = float("-inf")
         self._lock = threading.Lock()
 
-    def _refresh(self) -> bool:
-        """Relê DISPLAY e cia. do systemd (a sessão pode ter mudado). True se mudou algo."""
-        if self.refresh_env is None or time.monotonic() - self._last_refresh < REFRESH_EVERY:
-            return False
-        self._last_refresh = time.monotonic()
-        env = self.refresh_env()
+    def __call__(self) -> bool:
+        """True se mudou alguma coisa (aí vale tentar de novo)."""
+        with self._lock:
+            if self.refresh_env is None or time.monotonic() - self._last < REFRESH_EVERY:
+                return False
+            self._last = time.monotonic()
+            env = self.refresh_env()
         changed = False
         for key in SESSION_KEYS:
             if env.get(key) and os.environ.get(key) != env[key]:
@@ -68,11 +70,25 @@ class PrintWorker:
                 changed = True
         return changed
 
+
+class PrintWorker:
+    def __init__(
+        self,
+        grab: Callable[[bool], x11.Shot] = x11.capture,
+        refresh_env: Callable[[], dict[str, str]] | None = None,
+        max_bytes: int = MAX_ARTIFACT_BYTES,
+        refresher: EnvRefresher | None = None,
+    ):
+        self.grab = grab
+        self.refresh = refresher or EnvRefresher(refresh_env)
+        self.max_bytes = max_bytes
+        self._lock = threading.Lock()
+
     def _shoot(self, cursor: bool) -> x11.Shot:
         try:
             return self.grab(cursor)
         except x11.CaptureError:
-            if not self._refresh():
+            if not self.refresh():
                 raise
             return self.grab(cursor)
 
@@ -105,8 +121,9 @@ class PrintWorker:
 
 
 def serve() -> int:
-    """Sobe o worker e fica atendendo até o SIGTERM. Devolve o código de saída."""
+    """Sobe os workers 'print' e 'clipboard' e atende até o SIGTERM. Devolve o código de saída."""
     from ..agent.session_env import session_env
+    from . import clipboard, selection
 
     if not os.environ.get("DISPLAY") and not wayland():
         # O systemd costuma passar DISPLAY pra serviços da sessão gráfica.
@@ -115,17 +132,35 @@ def serve() -> int:
             if key in SESSION_KEYS and value:
                 os.environ.setdefault(key, value)
     x11.preload()
-    worker = PrintWorker(refresh_env=session_env)
-    srv = WorkerServer(NAME, worker.handle, log=log)
+    selection.preload()
+    refresher = EnvRefresher(session_env)
+    servers = [
+        WorkerServer(NAME, PrintWorker(refresher=refresher).handle, log=log),
+        WorkerServer(clipboard.NAME, clipboard.ClipboardWorker(refresher=refresher).handle, log=log),
+    ]
     try:
-        srv.bind()
+        for srv in servers:
+            srv.bind()
     except (WorkerError, OSError) as e:
         print(f"relay print: {e}", file=sys.stderr, flush=True)
+        for srv in servers:
+            srv.close()
         return 1
-    signal.signal(signal.SIGTERM, lambda *_: srv.stop())
-    signal.signal(signal.SIGINT, lambda *_: srv.stop())
+
+    def stop(*_):
+        for srv in servers:
+            srv.stop()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     where = os.environ.get("DISPLAY") or "sem DISPLAY ainda"
-    log(f"de pé em {srv.path} (tela: {where})")
-    srv.serve_forever()
+    log(f"de pé em {', '.join(str(s.path) for s in servers)} (tela: {where})")
+    extra = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers[1:]]
+    for t in extra:
+        t.start()
+    servers[0].serve_forever()
+    stop()
+    for t in extra:
+        t.join(timeout=5)
     log("parei")
     return 0

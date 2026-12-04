@@ -131,6 +131,7 @@ def test_install_fresh_agent_only(home):
         "abrir_url.py",
         "screenshot.py",
         "autodigitar.py",
+        "area_transferencia.py",
     }
     assert not (home / ".local" / "share" / "applications" / "dev.cass.Relay.desktop").exists()
 

@@ -194,6 +194,8 @@ def _extras(c: dict) -> list[str]:
     if isinstance(c.get("worker"), str) and c["worker"]:
         only = " (só por ele)" if c.get("worker_obrigatorio") else ""
         extras.append(f"worker {c['worker']}{only}")
+    if c.get("saida_sensivel"):
+        extras.append("saída sensível")
     return extras
 
 
@@ -228,7 +230,7 @@ def cmd_comandos(a) -> None:
     print_command_list(f"esta máquina ({paths.commands_dir()})", commands.list_commands())
 
 
-KNOWN_WORKERS = ("print", "tttttt")
+KNOWN_WORKERS = ("print", "clipboard", "tttttt")
 
 
 def cmd_worker_print(a) -> None:
@@ -750,7 +752,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("worker", help="programas de pé que fazem o trabalho sem abrir processo")
     wsub = s.add_subparsers(dest="sub", required=True)
-    m = wsub.add_parser("print", help="sobe o worker de print do X11 (o serviço relay-print usa isto)")
+    m = wsub.add_parser(
+        "print", help="sobe os workers de tela do X11, print e área de transferência (o serviço relay-print usa isto)"
+    )
     m.set_defaults(func=cmd_worker_print)
     m = wsub.add_parser("status", help="mostra quais workers estão de pé")
     m.set_defaults(func=cmd_worker_status)
