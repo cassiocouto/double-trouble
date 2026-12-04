@@ -166,7 +166,8 @@ Depois, `relay status g15 <id> --seguir` acompanha e `relay cancelar g15 <id>`
 para.
 
 Outros comandos úteis: `relay maquinas`, `relay comandos`, `relay config`,
-`relay agente revogar <nome>`. Veja todos com `relay --help`.
+`relay agente revogar <nome>`, `relay arquivos g15`. Veja todos com
+`relay --help`.
 
 ### Ler o texto da tela (OCR)
 
@@ -257,6 +258,50 @@ A área de transferência pode ter senha. Por isso o comando é
 histórico. Mesmo assim, qualquer controlador pareado que pode rodar todos os
 comandos pode ler a área de transferência. Pra deixar só um, use
 `relay agente permissoes`.
+
+### Passar arquivos de uma máquina pra outra
+
+A pasta **Downloads** de cada máquina fica visível pra outra, pelo agente.
+Na interface, abra a máquina e clique no ícone de download no topo
+(**Arquivos da Downloads de lá**).
+
+- Clique numa pasta pra entrar. A seta pra cima e o caminho no topo voltam.
+- O botão de download numa linha traz o arquivo pra **sua** Downloads.
+- Pra mandar, **arraste** arquivos do gerenciador de arquivos pra janela, ou
+  use o botão de enviar no topo. Eles vão pra pasta que está aberta lá.
+- Pasta não vai inteira: compacte num `.zip` e mande o zip.
+
+Pela linha de comando:
+
+```bash
+relay arquivos g15
+```
+
+```bash
+relay arquivos g15 fotos
+```
+
+```bash
+relay baixar g15 relatorio.pdf fotos/praia.jpg
+```
+
+```bash
+relay enviar g15 video-da-demo.mp4 --pasta fotos
+```
+
+Nada é sobrescrito, dos dois lados. Se já existe `relatorio.pdf`, o novo vira
+`relatorio (2).pdf`. O arquivo só aparece quando chegou inteiro e conferido
+(sha256). Se cancelar ou a conexão cair, o pedaço que chegou é apagado.
+
+Limites: até 1 GiB por arquivo, só dentro da Downloads (nada de link
+simbólico pra fora), e a subpasta de destino precisa existir. A máquina
+pareada que pode rodar todos os comandos tem acesso. Uma que você limitou com
+`relay agente permissoes` não tem, até você ligar com `relay agente arquivos
+<nome> ligar`. Pra tirar o acesso de uma, rode na máquina que tem os arquivos:
+
+```bash
+relay agente arquivos cass-hp-elitedesk-800-g6 desligar
+```
 
 ---
 

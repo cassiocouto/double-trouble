@@ -23,11 +23,12 @@ from importlib import resources
 from pathlib import Path
 
 from .. import __version__
-from ..core import commands, paths
+from ..core import commands, files, paths
 from ..core import config as config_mod
 from ..core.client import Client
 from ..core.errors import (
     AuthError,
+    Cancelled,
     CommandError,
     ConfigError,
     ConnectionFailed,
@@ -451,7 +452,8 @@ def cmd_maquinas(a) -> None:
         say(f"  controla  {m.name:<24} {m.address}:{m.port}")
     for ctrl in cfg.agent.controllers.values():
         allowed = "todos os comandos" if ctrl.commands is None else ", ".join(ctrl.commands) or "nenhum comando"
-        say(f"  aceita    {ctrl.name:<24} {allowed}")
+        no_files = "" if ctrl.allows_files() else " (sem arquivos)"
+        say(f"  aceita    {ctrl.name:<24} {allowed}{no_files}")
 
 
 def cmd_maquina_adicionar(a) -> None:
@@ -546,6 +548,29 @@ def cmd_agente_permissoes(a) -> None:
     say(f"pronto, {name} agora pode rodar aqui: {shown} (vale na hora)")
 
 
+def cmd_agente_arquivos(a) -> None:
+    """Mostra, liga ou desliga o acesso de uma máquina pareada à Downloads desta."""
+    cfg = load_cfg()
+    name = config_mod.normalize_machine_name(a.nome)
+    if name not in cfg.agent.controllers:
+        known = ", ".join(cfg.agent.controllers) or "nenhuma"
+        raise Exit(2, f"'{name}' não está pareada com esta máquina. Pareadas: {known}")
+    folder = files.downloads_dir()
+    if a.estado is None:
+        entry = cfg.agent.controllers[name]
+        on = entry.allows_files()
+        why = " (segue os comandos: ela foi limitada)" if entry.files is None and not on else ""
+        say(f"{name} {'pode' if on else 'não pode'} ver, baixar e mandar arquivos da {folder}{why}")
+        return
+    on = a.estado == "ligar"
+
+    def change(cfg: config_mod.Config) -> None:
+        cfg.agent.controllers[name].files = on
+
+    config_mod.update(change)
+    say(f"pronto, {name} agora {'pode' if on else 'não pode'} mexer nos arquivos da {folder} (vale na hora)")
+
+
 def cmd_config(a) -> None:
     cfg = load_cfg()
     data = cfg.to_json()
@@ -633,8 +658,112 @@ def cmd_resumo(a) -> None:
     say(f"  relay listar {first}              comandos que ela aceita")
     say(f"  relay rodar {first} status        roda um comando lá, com a saída ao vivo")
     say(f"  relay historico {first}           o que você rodou lá")
+    say(f"  relay arquivos {first}            a Downloads de lá (baixar / enviar)")
     say("  relay parear                      parear com outra máquina")
     say("  relay --help                      todos os comandos")
+
+
+# --------------------------------------------------------------------------
+# arquivos (regra 13: só a Downloads de cada lado)
+
+
+def _when(ts: object) -> str:
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return ""
+    return time.strftime("%d/%m/%Y %H:%M", time.localtime(ts))
+
+
+def cmd_arquivos(a) -> None:
+    c = client_for(a.maquina, read_timeout=20)
+    out = c.list_files(a.pasta.strip("/"))
+    where = "/".join(x for x in (out["raiz"], out["caminho"]) if x)
+    items = out["itens"]
+    if not items:
+        say(f"{where} em {c.machine.name} está vazia")
+        return
+    say(f"{where} em {c.machine.name}")
+    for item in items:
+        if item["tipo"] == "pasta":
+            say(f"  {'pasta':>10}  {_when(item.get('modificado')):<16}  {item['nome']}/")
+        else:
+            size = item.get("tamanho")
+            shown = files.human_size(size) if isinstance(size, int) else "?"
+            say(f"  {shown:>10}  {_when(item.get('modificado')):<16}  {item['nome']}")
+    if out["cortado"]:
+        warn(f"a pasta tem mais itens do que cabem numa resposta. Só os primeiros {len(items)} vieram")
+
+
+class ProgressLine:
+    """Uma linha de progresso no stderr, só quando é um terminal (sem poluir scripts)."""
+
+    def __init__(self, label: str):
+        self.label = label
+        self.shown = sys.stderr.isatty()
+        self.last = 0.0
+
+    def __call__(self, done: int, total: int) -> None:
+        if not self.shown:
+            return
+        now = time.monotonic()
+        if done < total and now - self.last < 0.2:
+            return
+        self.last = now
+        pct = 100 if total == 0 else done * 100 // total
+        print(
+            f"\r  {self.label}  {pct:3d}%  {files.human_size(done)} de {files.human_size(total)}   ",
+            end="",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    def close(self) -> None:
+        if self.shown and self.last:
+            print(file=sys.stderr, flush=True)
+
+
+def _transfer(label: str, work):
+    bar = ProgressLine(label)
+    try:
+        return work(bar)
+    except Cancelled:
+        raise KeyboardInterrupt from None
+    finally:
+        bar.close()
+
+
+def cmd_baixar(a) -> None:
+    dest = Path(a.para).expanduser() if a.para else files.downloads_dir()
+    failed = 0
+    for path in a.caminhos:
+        path = path.strip("/")
+        c = client_for(a.maquina)
+        try:
+            got = _transfer(path, lambda bar, c=c, path=path: c.download(path, dest, bar))
+        except (RemoteError, files.FileError) as e:
+            warn(f"{path}: {e}")
+            failed += 1
+            continue
+        say(f"{path} -> {got}")
+    if failed:
+        raise Exit(1)
+
+
+def cmd_enviar(a) -> None:
+    folder = a.pasta.strip("/")
+    failed = 0
+    for name in a.arquivos:
+        src = Path(name).expanduser()
+        c = client_for(a.maquina)
+        try:
+            out = _transfer(src.name, lambda bar, c=c, src=src: c.upload(src, folder, on_progress=bar))
+        except (RemoteError, files.FileError) as e:
+            warn(f"{src}: {e}")
+            failed += 1
+            continue
+        where = "/".join(x for x in ("Downloads", out["pasta"], out["nome"]) if x)
+        say(f"{src} -> {c.machine.name}:{where}")
+    if failed:
+        raise Exit(1)
 
 
 def cmd_exemplos(a) -> None:
@@ -699,6 +828,23 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limite", type=int, default=20)
     s.set_defaults(func=cmd_historico)
 
+    s = sub.add_parser("arquivos", help="mostra os arquivos da Downloads da outra máquina")
+    s.add_argument("maquina")
+    s.add_argument("pasta", nargs="?", default="", help="subpasta dentro da Downloads (padrão: a própria)")
+    s.set_defaults(func=cmd_arquivos)
+
+    s = sub.add_parser("baixar", help="traz arquivos da Downloads da outra máquina (nunca sobrescreve)")
+    s.add_argument("maquina")
+    s.add_argument("caminhos", nargs="+", metavar="caminho", help="caminho dentro da Downloads de lá")
+    s.add_argument("--para", help="pasta daqui onde gravar (padrão: a sua Downloads)")
+    s.set_defaults(func=cmd_baixar)
+
+    s = sub.add_parser("enviar", help="manda arquivos daqui pra Downloads da outra máquina (nunca sobrescreve)")
+    s.add_argument("maquina")
+    s.add_argument("arquivos", nargs="+", metavar="arquivo")
+    s.add_argument("--pasta", default="", help="subpasta (que já existe) dentro da Downloads de lá")
+    s.set_defaults(func=cmd_enviar)
+
     s = sub.add_parser("comandos", help="lista os comandos desta máquina e por que algum está bloqueado")
     s.set_defaults(func=cmd_comandos)
 
@@ -736,6 +882,10 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("nome")
     m.add_argument("comandos", nargs="*", help='nomes dos comandos, ou "*" pra todos (sem nada: só mostra)')
     m.set_defaults(func=cmd_agente_permissoes)
+    m = asub.add_parser("arquivos", help="mostra, liga ou desliga o acesso de uma máquina pareada à Downloads daqui")
+    m.add_argument("nome")
+    m.add_argument("estado", nargs="?", choices=["ligar", "desligar"])
+    m.set_defaults(func=cmd_agente_arquivos)
 
     s = sub.add_parser("config", help="mostra o config sem os segredos")
     s.set_defaults(func=cmd_config)

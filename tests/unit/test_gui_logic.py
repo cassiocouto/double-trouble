@@ -495,7 +495,8 @@ def test_gui_logic_never_imports_gi():
     import sys
 
     code = (
-        "import sys; import relay.gui.viewmodels, relay.gui.services, relay.gui.form, relay.gui.history; "
+        "import sys; import relay.gui.viewmodels, relay.gui.services, relay.gui.form, relay.gui.history, "
+        "relay.gui.transfer; "
         "sys.exit(1 if 'gi' in sys.modules else 0)"
     )
     env = {**os.environ, "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..", "..", "src")}

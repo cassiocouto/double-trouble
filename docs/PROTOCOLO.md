@@ -148,7 +148,9 @@ Não tem `mac` nem `nonce`. Controlador desconhecido e assinatura errada dão a
 
 Códigos de erro: `versao`, `destino`, `relogio`, `nonce`, `repetido`,
 `whois`, `acao`, `nome`, `permissao`, `args`, `parametro`, `comando`, `confirmar`,
-`ocupado`, `job`, `pedido`, `grande`, `interno`.
+`ocupado`, `job`, `pedido`, `grande`, `interno`. Dos arquivos: `caminho`,
+`nao_existe`, `tipo`, `espaco`, `tamanho`, `sha256`, `mudou`, `prazo`, `pasta`,
+`arquivo`, `envio`.
 
 ## 9. Ações
 
@@ -260,6 +262,73 @@ Cada controlador só enxerga os próprios jobs. Job de outro controlador é
 tratado como inexistente em `status` e `cancelar`. O agente guarda os 50
 últimos **de cada** controlador.
 
+### `arquivos`
+
+Pedido: `{"acao": "arquivos", "caminho": "fotos/2026"}` (`""` = a própria
+Downloads). Resposta: `arquivos` com `raiz` (o nome da pasta, ex.
+`"Downloads"`), `caminho`, `cortado` e `itens`:
+
+```json
+{"nome": "praia.jpg", "tipo": "arquivo", "tamanho": 2500000, "modificado": 1764851000.5}
+{"nome": "2026", "tipo": "pasta", "modificado": 1764851000.5}
+```
+
+Pastas primeiro, depois arquivos, por nome. Link simbólico, fifo, socket e
+arquivo ainda chegando não aparecem. No máximo 2000 itens e 768 KiB por
+resposta (o resto fica de fora, com `cortado: true`).
+
+### `baixar`
+
+Pedido: `{"acao": "baixar", "caminho": "fotos/praia.jpg"}`. Respostas:
+
+1. `arquivo` com `nome`, `tamanho`, `modificado` e `partes`;
+2. `partes` frames `pedaco` com `parte` (0, 1, 2…) e `dados64` (até 512 KiB);
+3. `fim` com `tamanho` e `sha256` (hex) do que foi mandado.
+
+Se o arquivo mudar no meio (ficar menor, ou mudar de tamanho ou de data), o
+agente manda erro `mudou` em vez do `fim`. O controlador confere o nome, o
+número de partes, cada pedaço, o tamanho e o sha256, e só então dá o nome
+final ao arquivo (nunca sobrescreve; vira `nome (2).ext`).
+
+### `enviar`
+
+É a única ação em que o controlador manda mais frames depois do pedido.
+
+Pedido: `{"acao": "enviar", "pasta": "fotos", "nome": "praia.jpg", "tamanho":
+2500000, "modificado": 1764851000.5}`. A `pasta` precisa existir (`""` = a
+Downloads, que é criada se faltar).
+
+1. O agente confere tudo (nome, pasta, tamanho até 1 GiB, espaço livre) e
+   responde `pronto` com `pedaco_max` (512 KiB).
+2. O controlador manda os pedaços, um frame cada (até 1 MiB por frame):
+
+   ```json
+   {"v": 2, "nonce": "<nonce do pedido>", "seq": 0, "dados64": "...", "mac": "..."}
+   ```
+
+   e por último `{"v": 2, "nonce": "...", "seq": N, "fim": true, "sha256": "...", "mac": "..."}`.
+   O `mac` usa a mesma chave do pedido com o rótulo `relay/2 envio\n`, então
+   um pedaço não vale como pedido nem como resposta. O `seq` começa em 0 e
+   sobe de 1 em 1.
+3. O agente responde `fim` com `nome` (o nome que o arquivo ganhou), `pasta`
+   e `tamanho`.
+
+Qualquer pedaço errado (assinatura, nonce, `seq`, tamanho, base64), dado a mais
+que o `tamanho`, sha256 diferente ou 60 s sem chegar nada: o agente manda um
+erro assinado, apaga o temporário e fecha. Antes de fechar ele ainda lê o que
+estava vindo por até 2 s, pra o controlador conseguir ler o motivo (sem isso o
+sistema mandaria um RST e o erro se perderia). O controlador olha se chegou
+algo antes de cada pedaço: no meio do envio o agente só fala pra recusar.
+
+Sem permissão, as três ações respondem erro `permissao`. No config do
+agente, `"arquivos": true` ou `false` no controlador decide. Sem a chave, vale
+o que os comandos dizem: `"comandos": "*"` tem acesso, uma lista não tem.
+
+O controlador também confere o `baixar`: o `arquivo` não pode ter `fim`, cada
+`pedaco` tem `parte` igual à contagem e o tamanho exato (512 KiB, só o último
+menor), nenhum pedaço além de `partes`, e o `sha256` precisa ter 64 hex
+minúsculos.
+
 ## 10. Como o comando recebe os parâmetros
 
 Os valores validados vão como **um objeto JSON no stdin** do comando, já com
@@ -301,3 +370,8 @@ caminho real do arquivo do comando).
 | arquivo binário de volta (artefato)    | 8 MiB; 64 MiB na memória do agente |
 | jobs em paralelo                       | 4 (configurável, `max_paralelo`) |
 | jobs guardados no histórico            | 50                        |
+| arquivo baixado ou enviado             | 1 GiB, em pedaços de 512 KiB |
+| frame de pedaço de envio               | 1 MiB                     |
+| prazo de cada pedaço de arquivo        | 60 s                      |
+| arquivos indo e vindo ao mesmo tempo   | 4 por agente              |
+| itens numa listagem de pasta           | 2000 (e 768 KiB)          |

@@ -9,11 +9,13 @@ Ordem das checagens num pedido
   6. destino, horário e nonce. Daqui pra frente todo erro é assinado
   7. tailscale whois, se ligado
   8. permissão do controlador pro comando, metadados, parâmetros
+     (ou, pros arquivos, a permissão 'arquivos' e a regra 13: só a Downloads)
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import os
@@ -27,10 +29,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import __version__
-from ..core import commands, protocol
+from ..core import commands, files, protocol
 from ..core import worker as workers
 from ..core.config import Config, ConfigSource, ControllerEntry
 from ..core.errors import AuthError, CommandError, ParamError, ProtocolError, RelayError
+from ..core.files import FileError
 from ..core.media import ARTIFACT_CHUNK
 from ..core.params import validate_values
 from ..core.tailscale import WhoisChecker
@@ -47,6 +50,10 @@ MAX_ARGS = 32
 MAX_ARG_CHARS = 4096
 MAX_HISTORY = 50
 JOB_ID_MAX = 32
+MAX_TRANSFERS = 4  # arquivos indo ou vindo ao mesmo tempo
+TRANSFER_TIMEOUT = 60  # prazo de cada pedaço de arquivo, nos dois sentidos
+DRAIN_SECONDS = 2  # depois de recusar um envio, quanto tempo ainda lê o que o cliente mandou
+DRAIN_BYTES = 8 * 1024 * 1024
 
 V1_REPLY = (
     json.dumps(
@@ -168,6 +175,7 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         audit: AuditHook | None = None,
         whois: WhoisChecker | None = None,
         base_dir=None,
+        downloads_dir=None,
     ):
         if os.geteuid() == 0 or os.getuid() == 0:
             raise RelayError("o agente não roda como root. Rode como seu usuário (systemctl --user)")
@@ -179,6 +187,9 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         self.audit = audit
         self.whois = whois or WhoisChecker()
         self.base_dir = base_dir
+        self._downloads = Path(downloads_dir) if downloads_dir is not None else None
+        self.space = files.SpaceBook()
+        self.transfers = threading.BoundedSemaphore(MAX_TRANSFERS)
         self.nonces = protocol.NonceCache()
         self.conn_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._per_ip: dict[str, int] = {}
@@ -288,7 +299,7 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
             return
         if event in self.UNAUTH_EVENTS and not self._unauth_allowed():
             return
-        for key in ("detalhe", "de", "comando"):
+        for key in ("detalhe", "de", "comando", "caminho", "pasta", "nome"):
             if key in fields and isinstance(fields[key], str):
                 fields[key] = clean(fields[key])
         try:
@@ -335,6 +346,9 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
             "cancelar": self.do_cancel,
             "status": self.do_status,
             "historico": self.do_history,
+            "arquivos": self.do_files,
+            "baixar": self.do_download,
+            "enviar": self.do_upload,
         }.get(action if isinstance(action, str) else "")
         if handler is None:
             return out.error("ação desconhecida", "acao")
@@ -535,6 +549,139 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
             limit = MAX_HISTORY
         jobs = [j.summary() for j in self.jobs.recent(entry.name, limit)]
         out.send("historico", fim=True, jobs=jobs)
+
+    # -- arquivos (regra 13: só dentro da Downloads) -----------------------
+    @property
+    def downloads(self) -> Path:
+        return self._downloads if self._downloads is not None else files.downloads_dir()
+
+    def _files_allowed(self, entry: ControllerEntry, out: protocol.Responder, ip: str, action: str) -> bool:
+        if entry.allows_files():
+            return True
+        self.audit_event("sem_permissao", ip, de=entry.name, comando=action)
+        out.error(f"esta máquina não deixa '{entry.name}' mexer nos arquivos da Downloads", "permissao")
+        return False
+
+    def do_files(self, cfg, entry, req, out, ip) -> None:
+        if not self._files_allowed(entry, out, ip, "arquivos"):
+            return
+        try:
+            listing = files.list_dir(self.downloads, req.get("caminho", ""))
+        except FileError as e:
+            return out.error(str(e), e.code)
+        out.send("arquivos", fim=True, raiz=self.downloads.name, **listing)
+
+    def do_download(self, cfg, entry, req, out, ip) -> None:
+        """Manda um arquivo da Downloads: "arquivo", os "pedaco" em base64 e o "fim" com o sha256."""
+        if not self._files_allowed(entry, out, ip, "baixar"):
+            return
+        if not self.transfers.acquire(blocking=False):
+            return out.error(f"já tem {MAX_TRANSFERS} arquivos indo e vindo, tente de novo daqui a pouco", "ocupado")
+        try:
+            path = req.get("caminho")
+            try:
+                fd, name, size, modified = files.open_file(self.downloads, path)
+            except FileError as e:
+                return out.error(str(e), e.code)
+            try:
+                before = os.fstat(fd)
+                log(f"{entry.name}@{ip} baixando {path} ({size} bytes)")
+                self.audit_event("baixar", ip, de=entry.name, caminho=path, tamanho=size)
+                out.sock.settimeout(TRANSFER_TIMEOUT)
+                parts = (size + files.CHUNK - 1) // files.CHUNK
+                out.send("arquivo", nome=name, tamanho=size, modificado=modified, partes=parts)
+                digest = hashlib.sha256()
+                left = size
+                for i in range(parts):
+                    data = files.read_exact(fd, min(files.CHUNK, left))
+                    if len(data) < min(files.CHUNK, left):
+                        return out.error(f"'{name}' mudou enquanto ia (ficou menor). Tente de novo", "mudou")
+                    digest.update(data)
+                    left -= len(data)
+                    out.send("pedaco", parte=i, dados64=base64.b64encode(data).decode("ascii"))
+                after = os.fstat(fd)
+                if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+                    return out.error(f"'{name}' mudou enquanto ia. Tente de novo", "mudou")
+                out.sock.settimeout(SEND_TIMEOUT)
+                out.send("fim", fim=True, tamanho=size, sha256=digest.hexdigest())
+            finally:
+                os.close(fd)
+        finally:
+            self.transfers.release()
+
+    def do_upload(self, cfg, entry, req, out, ip) -> None:
+        """Recebe um arquivo na Downloads. Nada aparece na pasta até o sha256 do fim bater."""
+        if not self._files_allowed(entry, out, ip, "enviar"):
+            return
+        if not self.transfers.acquire(blocking=False):
+            return out.error(f"já tem {MAX_TRANSFERS} arquivos indo e vindo, tente de novo daqui a pouco", "ocupado")
+        incoming: files.Incoming | None = None
+        folder, name, size = req.get("pasta", ""), req.get("nome"), req.get("tamanho")
+        try:
+            try:
+                incoming = files.Incoming(self.downloads, folder, name, size, self.space)
+            except FileError as e:
+                return out.error(str(e), e.code)
+            out.sock.settimeout(TRANSFER_TIMEOUT)
+            out.send("pronto", pedaco_max=files.CHUNK)
+            check = protocol.UploadVerifier(key=out.key, nonce=out.nonce, max_chunk=files.CHUNK)
+            while True:
+                try:
+                    frame = protocol.recv_frame(
+                        out.sock, protocol.MAX_UPLOAD_FRAME, time.monotonic() + TRANSFER_TIMEOUT
+                    )
+                    data, sha = check.check(frame)
+                    if sha is not None:
+                        break
+                    incoming.write(data)
+                except TimeoutError:
+                    log(f"{entry.name}@{ip} parou de mandar '{clean(name)}' no meio")
+                    return self._refuse_upload(out, "o arquivo parou de chegar no meio", "prazo")
+                except (AuthError, ProtocolError, FileError) as e:
+                    if isinstance(e, ProtocolError) and "conexão fechada" in str(e):
+                        log(f"{entry.name}@{ip} desistiu de mandar '{clean(name)}' no meio")
+                        return
+                    log(f"envio de {entry.name}@{ip} recusado ({e})")
+                    self.audit_event("envio_recusado", ip, de=entry.name, nome=str(name), detalhe=str(e))
+                    return self._refuse_upload(out, str(e), getattr(e, "code", "envio"))
+            try:
+                final = incoming.finish(sha, req.get("modificado"))
+            except FileError as e:
+                self.audit_event("envio_recusado", ip, de=entry.name, nome=str(name), detalhe=str(e))
+                return out.error(str(e), e.code)
+            incoming = None
+            shown = f"{folder}/{final}" if folder else final
+            log(f"{entry.name}@{ip} mandou {shown} ({size} bytes)")
+            self.audit_event("enviar", ip, de=entry.name, pasta=folder, nome=final, tamanho=size)
+            out.sock.settimeout(SEND_TIMEOUT)
+            out.send("fim", fim=True, nome=final, pasta=folder, tamanho=size)
+        finally:
+            if incoming is not None:
+                incoming.abort()  # nada fica pela metade na Downloads
+            self.transfers.release()
+
+    def _refuse_upload(self, out: protocol.Responder, message: str, code: str) -> None:
+        """Manda o erro e ainda lê um pouco do que vinha, pro cliente conseguir ler o motivo.
+
+        Se o agente fechasse com dados do cliente ainda por ler, o sistema
+        mandaria um RST e o erro se perderia no caminho.
+        """
+        try:
+            out.error(message, code)
+            out.sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            return
+        end = time.monotonic() + DRAIN_SECONDS
+        got = 0
+        try:
+            while got < DRAIN_BYTES and (left := end - time.monotonic()) > 0:
+                out.sock.settimeout(left)
+                chunk = out.sock.recv(65536)
+                if not chunk:
+                    break
+                got += len(chunk)
+        except OSError:
+            pass
 
 
 def _cleanup(path: str) -> None:

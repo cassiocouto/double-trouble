@@ -1,7 +1,7 @@
 # Relay: regras pra quem trabalha neste repositório
 
 Relay roda comandos pré-aprovados de uma máquina na outra, pelo Tailscale.
-Leia o `README.md`, o `docs/SEGURANCA.md` (as 12 regras de segurança) e o
+Leia o `README.md`, o `docs/SEGURANCA.md` (as 13 regras de segurança) e o
 `DECISIONS.md` antes de mudar algo grande.
 
 ## As máquinas

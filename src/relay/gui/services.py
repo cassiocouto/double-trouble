@@ -8,15 +8,18 @@ a janela nunca congela e nenhum widget é tocado fora da thread certa.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..core import config as config_mod
 from ..core.client import Client
 from ..core.errors import (
     AuthError,
+    Cancelled,
     CommandError,
     ConfigError,
     ConnectionFailed,
@@ -32,6 +35,8 @@ Dispatch = Callable[..., None]
 def friendly_error(exc: BaseException, machine: str = "") -> str:
     """Mensagem clara em português pra mostrar na tela."""
     who = machine or "a outra máquina"
+    if isinstance(exc, Cancelled):
+        return "Cancelado"
     if isinstance(exc, ConnectionFailed):
         return f"Não deu pra falar com {who}. {exc}"
     if isinstance(exc, AuthError):
@@ -68,6 +73,33 @@ class RunHandle:
             self.client.abort()
 
 
+PROGRESS_EVERY = 0.15  # segundos entre avisos de progresso pra tela
+
+
+@dataclass(eq=False)  # vai num set: cada transferência é ela mesma
+class TransferHandle:
+    """Um arquivo indo ou vindo, visto pela interface."""
+
+    machine: str
+    client: Client | None = None
+    cancelled: bool = False
+    finished: bool = False
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def abort(self) -> None:
+        with self._lock:
+            self.cancelled = True
+            client = self.client
+        if client:
+            client.abort()
+
+    def attach(self, client: Client) -> None:
+        with self._lock:
+            self.client = client
+            if self.cancelled:
+                client.abort()
+
+
 class ControllerService:
     def __init__(
         self,
@@ -82,6 +114,7 @@ class ControllerService:
         self.pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="relay-rede")
         self._closed = False
         self._lock = threading.Lock()
+        self._transfers: set[TransferHandle] = set()
 
     # -- base -------------------------------------------------------------
     def submit(
@@ -159,7 +192,58 @@ class ControllerService:
     def cancel(self, machine: str, job: str, on_done, on_error) -> None:
         self.submit(lambda: self.client(machine, read_timeout=15).cancel(job), on_done, on_error, machine)
 
+    # -- arquivos ---------------------------------------------------------
+    def list_files(self, machine: str, path: str, on_done, on_error) -> None:
+        self.submit(lambda: self.client(machine, read_timeout=20).list_files(path), on_done, on_error, machine)
+
+    def download(self, machine: str, path: str, dest: Path, on_progress, on_done, on_error) -> TransferHandle:
+        def job(client: Client, progress):
+            return client.download(path, dest, progress)
+
+        return self._transfer(machine, job, on_progress, on_done, on_error)
+
+    def upload(self, machine: str, source: Path, folder: str, on_progress, on_done, on_error) -> TransferHandle:
+        def job(client: Client, progress):
+            return client.upload(source, folder, on_progress=progress)
+
+        return self._transfer(machine, job, on_progress, on_done, on_error)
+
+    def _transfer(self, machine: str, job, on_progress, on_done, on_error) -> TransferHandle:
+        handle = TransferHandle(machine=machine)
+        last = [0.0]
+
+        def progress(done: int, total: int) -> None:
+            now = time.monotonic()
+            if done < total and now - last[0] < PROGRESS_EVERY:
+                return  # não inunda a tela com avisos
+            last[0] = now
+            self.dispatch(on_progress, done, total)
+
+        def work():
+            with self._lock:
+                self._transfers.add(handle)
+            try:
+                if handle.cancelled:
+                    raise Cancelled("cancelado")
+                client = self.client(machine)
+                handle.attach(client)
+                return job(client, progress)
+            finally:
+                handle.finished = True
+                with self._lock:
+                    self._transfers.discard(handle)
+
+        self.submit(work, on_done, on_error, machine)
+        return handle
+
+    def active_transfers(self) -> int:
+        with self._lock:
+            return len(self._transfers)
+
     def shutdown(self) -> None:
         with self._lock:
             self._closed = True
+            transfers = list(self._transfers)
+        for handle in transfers:
+            handle.abort()  # o que estava chegando aqui é apagado, nada fica pela metade
         self.pool.shutdown(wait=False, cancel_futures=True)

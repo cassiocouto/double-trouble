@@ -10,10 +10,15 @@ Resumo
      derivada do segredo da direção (controlador -> agente).
   5. Toda resposta carrega o nonce do pedido e o seq. O cliente recusa
      resposta sem assinatura, de outro pedido, ou fora de ordem.
+  6. Só no "enviar" (arquivo do controlador pra cá) o cliente manda mais
+     frames depois do pedido: os pedaços do arquivo, assinados com o tipo
+     KIND_UPLOAD, com o nonce do pedido e seq próprio a partir de 0.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -42,6 +47,10 @@ MAC_RE = re.compile(r"^[0-9a-f]{64}$")
 
 KIND_REQUEST = b"relay/2 pedido\n"
 KIND_RESPONSE = b"relay/2 resposta\n"
+KIND_UPLOAD = b"relay/2 envio\n"
+
+MAX_UPLOAD_FRAME = 1024 * 1024
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 UNAUTHENTICATED = "assinatura inválida ou máquina desconhecida"
 
@@ -253,6 +262,61 @@ class Responder:
 
     def error(self, message: str, code: str = "erro") -> None:
         self.send("erro", fim=True, erro=message, codigo_erro=code)
+
+
+# --------------------------------------------------------------------------
+# envio de arquivo (pedaços que o controlador manda depois do pedido)
+
+
+def upload_frame(key: bytes, nonce: str, seq: int, data: bytes | None = None, sha256: str | None = None) -> dict:
+    """Um pedaço do arquivo, ou (com sha256) o fim do envio."""
+    body: dict = {"v": PROTOCOL, "nonce": nonce, "seq": seq}
+    if sha256 is None:
+        body["dados64"] = base64.b64encode(data or b"").decode("ascii")
+    else:
+        body["fim"] = True
+        body["sha256"] = sha256
+    return sign(key, KIND_UPLOAD, body)
+
+
+@dataclass
+class UploadVerifier:
+    """Confere cada pedaço de um envio: assinatura, mesmo pedido, ordem e tamanho."""
+
+    key: bytes
+    nonce: str
+    max_chunk: int
+    next_seq: int = 0
+    done: bool = False
+
+    def check(self, frame: dict) -> tuple[bytes | None, str | None]:
+        """Devolve (dados, None) pra um pedaço ou (None, sha256) pro fim."""
+        if self.done:
+            raise AuthError("chegou pedaço depois do fim do envio")
+        if not verify(self.key, KIND_UPLOAD, frame):
+            raise AuthError("pedaço do envio com assinatura inválida")
+        if frame.get("v") != PROTOCOL or frame.get("nonce") != self.nonce:
+            raise AuthError("pedaço de outro envio (nonce diferente)")
+        seq = frame.get("seq")
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq != self.next_seq:
+            raise AuthError(f"pedaço fora de ordem (esperava {self.next_seq}, veio {seq!r})")
+        self.next_seq += 1
+        if frame.get("fim") is True:
+            sha = frame.get("sha256")
+            if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+                raise ProtocolError("o fim do envio veio sem sha256")
+            self.done = True
+            return None, sha
+        data64 = frame.get("dados64")
+        if not isinstance(data64, str) or len(data64) > 4 * (self.max_chunk // 3 + 1):
+            raise ProtocolError("pedaço do envio sem dados ou grande demais")
+        try:
+            data = base64.b64decode(data64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ProtocolError("pedaço do envio com base64 inválido") from None
+        if not data or len(data) > self.max_chunk:
+            raise ProtocolError("pedaço do envio vazio ou grande demais")
+        return data, None
 
 
 def unsigned_error(message: str) -> dict:

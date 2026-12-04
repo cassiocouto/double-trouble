@@ -12,11 +12,12 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from ..core.params import MAX_MULTILINE  # noqa: E402
 from . import text  # noqa: E402
 from .history import Entry  # noqa: E402
+from .transfer import DONE, DOWNLOAD, FAILED, FilesVM, Transfer, icon_for, item_subtitle  # noqa: E402
 from .viewmodels import CaptureVM, CommandsVM, HistoryVM, MachinesVM, RunVM  # noqa: E402
 from .widgets import (  # noqa: E402
     DEFAULT_ICON,
@@ -155,6 +156,8 @@ class CommandsPage:
         reload_btn.connect("clicked", lambda *_: self.vm.load())
         capture_btn = button("", "flat", icon="applets-screenshooter-symbolic", tooltip="Ler o texto da tela (OCR)")
         capture_btn.connect("clicked", lambda *_: self.win.show_capture(self.vm.machine))
+        files_btn = button("", "flat", icon="folder-download-symbolic", tooltip="Arquivos da Downloads de lá")
+        files_btn.connect("clicked", lambda *_: self.win.show_files(self.vm.machine))
 
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Buscar por nome, descrição ou categoria")
@@ -196,7 +199,7 @@ class CommandsPage:
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content.append(self.bar)
         content.append(self.stack)
-        self.page = page(vm.machine, content, header_end=[search_btn, capture_btn, reload_btn])
+        self.page = page(vm.machine, content, header_end=[search_btn, capture_btn, files_btn, reload_btn])
         self.bar.set_key_capture_widget(self.page)
         vm.changed.connect(self.rebuild)
 
@@ -943,3 +946,239 @@ class CapturePage:
             self.status.set_label(msg)
 
         self.win.service.submit(work, done, fail)
+
+
+# ==========================================================================
+# Arquivos (a Downloads da outra máquina)
+
+
+def _status(title: str, icon: str | None = None, description: str = "") -> Adw.StatusPage:
+    sp = Adw.StatusPage()
+    sp.add_css_class("compact")
+    sp.set_title(title)
+    if icon:
+        sp.set_icon_name(icon)
+    if description:
+        sp.set_description(description)
+    return sp
+
+
+class FilesPage:
+    """Navega na Downloads de lá, baixa pra Downloads daqui e recebe arquivos arrastados."""
+
+    def __init__(self, win: MainWindow, vm: FilesVM):
+        self.win = win
+        self.vm = vm
+        self.item_rows: list[Adw.ActionRow] = []
+        self.transfer_rows: dict[int, tuple[Adw.ActionRow, Gtk.ProgressBar]] = {}
+
+        reload_btn = button("", "flat", icon="view-refresh-symbolic", tooltip="Recarregar a pasta")
+        reload_btn.connect("clicked", lambda *_: self.vm.load())
+        send_btn = button("", "flat", icon="document-send-symbolic", tooltip="Escolher arquivos daqui pra mandar")
+        send_btn.connect("clicked", self._pick_files)
+
+        self.up_btn = button("", "flat", icon="go-up-symbolic", tooltip="Subir uma pasta")
+        self.up_btn.connect("clicked", lambda *_: self.vm.up())
+        self.crumbs = Gtk.Box(spacing=2)
+        path_bar = Gtk.Box(spacing=6)
+        path_bar.append(self.up_btn)
+        path_bar.append(self.crumbs)
+
+        self.hint = label(
+            "Arraste arquivos pra esta janela pra mandar pra pasta aberta. O que você baixa vai pra sua Downloads.",
+            "dim-label",
+            "caption",
+        )
+
+        self.tgroup = Adw.PreferencesGroup()
+        self.tgroup.set_title("Transferências")
+        self.clear_btn = button("Limpar", "flat", tooltip="Tirar da lista as que já acabaram")
+        self.clear_btn.connect("clicked", lambda *_: self.vm.clear_finished())
+        self.tgroup.set_header_suffix(self.clear_btn)
+        self.tgroup.set_visible(False)
+
+        self.group = Adw.PreferencesGroup()
+        spinner = Gtk.Spinner()
+        spinner.set_spinning(True)
+        spinner.set_size_request(32, 32)
+        self.loading = _status("Carregando a pasta…")
+        self.loading.set_child(spinner)
+        self.error = _status("Não deu pra abrir a pasta", "dialog-error-symbolic")
+        retry = button("Tentar de novo", "pill")
+        retry.set_halign(Gtk.Align.CENTER)
+        retry.connect("clicked", lambda *_: self.vm.load())
+        self.error.set_child(retry)
+        self.empty = _status("Pasta vazia", "folder-symbolic", "Arraste arquivos pra cá pra mandar pra esta pasta.")
+
+        self.stack = Gtk.Stack()
+        self.stack.add_named(self.group, "lista")
+        self.stack.add_named(self.loading, "carregando")
+        self.stack.add_named(self.error, "erro")
+        self.stack.add_named(self.empty, "vazio")
+
+        main = vbox()
+        main.append(path_bar)
+        main.append(self.hint)
+        main.append(self.tgroup)
+        main.append(self.stack)
+
+        # Faixa que aparece enquanto arrasta, dizendo pra onde vai.
+        self.drop_label = label("", "title-3", wrap=True)
+        self.drop_label.set_justify(Gtk.Justification.CENTER)
+        self.drop_label.set_xalign(0.5)
+        drop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        drop_box.add_css_class("card")
+        drop_box.add_css_class("osd")
+        for side in ("top", "bottom", "start", "end"):
+            getattr(drop_box, f"set_margin_{side}")(24)
+        drop_box.set_halign(Gtk.Align.CENTER)
+        drop_box.set_valign(Gtk.Align.CENTER)
+        icon = Gtk.Image.new_from_icon_name("document-send-symbolic")
+        icon.set_pixel_size(48)
+        icon.set_margin_top(24)
+        for side in ("bottom", "start", "end"):
+            getattr(self.drop_label, f"set_margin_{side}")(24)
+        drop_box.append(icon)
+        drop_box.append(self.drop_label)
+        drop_box.set_can_target(False)
+        drop_box.set_visible(False)
+        self.drop_box = drop_box
+
+        overlay = Gtk.Overlay()
+        overlay.set_child(scrolled(main))
+        overlay.add_overlay(drop_box)
+        target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        target.connect("enter", self._drag_enter)
+        target.connect("leave", lambda *_: self.drop_box.set_visible(False))
+        target.connect("drop", self._drop)
+        overlay.add_controller(target)
+
+        self.page = page(f"Arquivos de {vm.machine}", overlay, header_end=[send_btn, reload_btn])
+        vm.changed.connect(self.rebuild)
+        vm.transfers_changed.connect(self.rebuild_transfers)
+        vm.progress.connect(self.update_transfer)
+        vm.notice.connect(self.win.toast)
+        self.rebuild()
+
+    # -- pasta ------------------------------------------------------------
+    def rebuild(self) -> None:
+        child = self.crumbs.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.crumbs.remove(child)
+            child = nxt
+        crumbs = self.vm.breadcrumbs()
+        for name, depth in crumbs:
+            if depth:
+                self.crumbs.append(label("›", "dim-label", wrap=False))
+            if depth == len(crumbs) - 1:
+                self.crumbs.append(label(name, "heading", wrap=False))
+            else:
+                b = button(name, "flat")
+                b.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+                b.connect("clicked", lambda _b, d=depth: self.vm.go_to(d))
+                self.crumbs.append(b)
+        self.up_btn.set_sensitive(bool(self.vm.parts))
+
+        if self.vm.loading:
+            self.stack.set_visible_child_name("carregando")
+            return
+        if self.vm.error:
+            self.error.set_description(GLib.markup_escape_text(self.vm.error))
+            self.stack.set_visible_child_name("erro")
+            return
+        for r in self.item_rows:
+            self.group.remove(r)
+        self.item_rows = []
+        if not self.vm.items:
+            self.stack.set_visible_child_name("vazio")
+            return
+        self.group.set_title(GLib.markup_escape_text(self.vm.count_text()))
+        for item in self.vm.items:
+            name = item["nome"]
+            folder = item.get("tipo") == "pasta"
+            r = row(name, item_subtitle(item), activatable=folder, icon=icon_for(item))
+            if folder:
+                r.connect("activated", lambda _r, n=name: self.vm.open(n))
+            else:
+                get = button("", "flat", icon="folder-download-symbolic", tooltip="Baixar pra sua Downloads")
+                get.set_valign(Gtk.Align.CENTER)
+                get.connect("clicked", lambda _b, n=name: self.vm.download(n))
+                r.add_suffix(get)
+            self.group.add(r)
+            self.item_rows.append(r)
+        self.stack.set_visible_child_name("lista")
+
+    # -- transferências -----------------------------------------------------
+    def rebuild_transfers(self) -> None:
+        for r, _bar in self.transfer_rows.values():
+            self.tgroup.remove(r)
+        self.transfer_rows = {}
+        for t in self.vm.transfers:
+            r = row(t.title, t.subtitle)
+            r.set_subtitle_lines(2)
+            bar = Gtk.ProgressBar()
+            bar.set_valign(Gtk.Align.CENTER)
+            bar.set_size_request(110, -1)
+            bar.set_fraction(t.fraction)
+            bar.set_visible(not t.finished)
+            r.add_suffix(bar)
+            if not t.finished:
+                stop = button("", "flat", icon="process-stop-symbolic", tooltip="Cancelar")
+                stop.set_valign(Gtk.Align.CENTER)
+                stop.connect("clicked", lambda _b, tid=t.id: self.vm.cancel(tid))
+                r.add_suffix(stop)
+            elif t.state == DONE and t.direction == DOWNLOAD:
+                show = button("", "flat", icon="folder-open-symbolic", tooltip="Mostrar na pasta")
+                show.set_valign(Gtk.Align.CENTER)
+                show.connect("clicked", lambda _b, p=t.result: self._show_in_folder(p))
+                r.add_suffix(show)
+            if t.state == FAILED:
+                r.add_css_class("error")
+            self.tgroup.add(r)
+            self.transfer_rows[t.id] = (r, bar)
+        self.tgroup.set_visible(bool(self.vm.transfers))
+        self.clear_btn.set_visible(self.vm.has_finished)
+
+    def update_transfer(self, t: Transfer) -> None:
+        found = self.transfer_rows.get(t.id)
+        if found is None:
+            return
+        r, bar = found
+        r.set_subtitle(t.subtitle)
+        bar.set_fraction(t.fraction)
+
+    def _show_in_folder(self, path: str) -> None:
+        launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(path))
+        launcher.open_containing_folder(self.win, None, None, None)
+
+    # -- mandar arquivos ----------------------------------------------------
+    def _drag_enter(self, *_args) -> Gdk.DragAction:
+        self.drop_label.set_label(f"Solte pra mandar pra {self.vm.where} em {self.vm.machine}")
+        self.drop_box.set_visible(True)
+        return Gdk.DragAction.COPY
+
+    def _drop(self, _target, value, _x, _y) -> bool:
+        self.drop_box.set_visible(False)
+        gfiles = value.get_files() if value is not None else []
+        self._send([f.get_path() for f in gfiles])
+        return True
+
+    def _pick_files(self, *_args) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title(f"Mandar pra {self.vm.where} em {self.vm.machine}")
+
+        def done(dlg, result):
+            try:
+                chosen = dlg.open_multiple_finish(result)
+            except GLib.Error:
+                return  # desistiu
+            self._send([chosen.get_item(i).get_path() for i in range(chosen.get_n_items())])
+
+        dialog.open_multiple(self.win, None, done)
+
+    def _send(self, paths: list[str | None]) -> None:
+        from pathlib import Path
+
+        if paths:
+            self.vm.upload([Path(p) if p else None for p in paths])
