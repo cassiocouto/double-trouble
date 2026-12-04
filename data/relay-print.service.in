@@ -1,12 +1,13 @@
-# Unit de usuário do worker de print do relay. O scripts/install.sh troca @VENV@ e @REPO@.
+# Unit de usuário dos workers de tela do relay. O scripts/install.sh troca @VENV@ e @REPO@.
 # Instalado em ~/.config/systemd/user/relay-print.service
 #
-# Fica de pé junto com a sessão gráfica e tira o print do X11 quando o agente
-# pede, sem abrir processo nenhum (nem o comando, nem o scrot). Se ele não
-# estiver de pé, o comando screenshot roda do jeito antigo, com um aviso.
+# Fica de pé junto com a sessão gráfica e atende dois workers: 'print' (tira o
+# print do X11) e 'clipboard' (lê a área de transferência), sem abrir processo
+# nenhum (nem o comando, nem o scrot, nem o xclip). Se ele não estiver de pé,
+# os comandos screenshot e area_transferencia rodam do jeito antigo, com aviso.
 
 [Unit]
-Description=Relay, worker de print (X11, sem abrir processo)
+Description=Relay, workers de tela: print e área de transferência (X11, sem abrir processo)
 Documentation=file://@REPO@/README.md
 PartOf=graphical-session.target
 After=graphical-session.target

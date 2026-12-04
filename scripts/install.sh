@@ -9,7 +9,7 @@
 #   * venv em ~/.local/share/relay/venv (com --system-site-packages, pra ver o PyGObject)
 #   * links em ~/.local/bin (relay, relay-agent, relay-gui)
 #   * agente: ~/.config/systemd/user/relay-agent.service, habilitado e ligado
-#   * worker de print: ~/.config/systemd/user/relay-print.service (liga com a sessão gráfica)
+#   * workers de tela (print e área de transferência): ~/.config/systemd/user/relay-print.service
 #   * interface: ~/.local/share/applications/dev.cass.Relay.desktop e o ícone
 #
 # Se faltar pacote do sistema, ele mostra a linha "sudo apt install ..." pra
@@ -174,16 +174,16 @@ if [[ $want_agent == 1 ]]; then
     notes+=("Não consegui falar com o systemd do usuário. Rode depois: systemctl --user daemon-reload && systemctl --user enable --now relay-agent")
   fi
 
-  # Worker de print: tira o print do X11 sem abrir processo (o screenshot usa ele).
+  # Workers de tela: print e área de transferência do X11, sem abrir processo.
   sed -e "s|@VENV@|$VENV|g" -e "s|@REPO@|$REPO|g" "$REPO/data/relay-print.service.in" > "$UNIT_DIR/relay-print.service"
   say "escrevi $UNIT_DIR/relay-print.service"
   if systemctl --user daemon-reload 2>/dev/null; then
     systemctl --user enable relay-print.service >/dev/null 2>&1 || true
     if systemctl --user is-active --quiet graphical-session.target 2>/dev/null; then
       systemctl --user restart --no-block relay-print.service
-      say "worker de print ligado. Logs:  journalctl --user -u relay-print -f"
+      say "workers de tela (print e área de transferência) ligados. Logs:  journalctl --user -u relay-print -f"
     else
-      notes+=("O worker de print liga sozinho quando a sessão gráfica abrir. Pra ligar agora: systemctl --user start relay-print")
+      notes+=("Os workers de tela (print e área de transferência) ligam sozinhos quando a sessão gráfica abrir. Pra ligar agora: systemctl --user start relay-print")
     fi
   fi
   if command -v tttttt >/dev/null 2>&1 && [[ ! -f "$UNIT_DIR/tttttt-escuta.service" ]]; then

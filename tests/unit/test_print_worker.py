@@ -311,8 +311,8 @@ def test_worker_status_command(print_worker, make_cmd, capsys):
     make_cmd("tela", 'WORKER = "print"\nprint(1)\n')
     main(["worker", "status"])
     out = capsys.readouterr().out
-    assert "print   de pé  (comandos: tela)" in out
-    assert "tttttt  não está de pé" in out
+    assert "print      de pé  (comandos: tela)" in out
+    assert "tttttt     não está de pé" in out
     assert str(workers.socket_dir()) in out
 
 

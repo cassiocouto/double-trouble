@@ -15,6 +15,8 @@ Protocolo (versão 1). Um pedido por conexão, em linhas JSON (UTF-8):
     worker -> {"aceito": true}             ou {"recusado": "motivo"} e fecha
     worker -> {"saida": "texto"}            linha pro stdout (quantas vierem)
     worker -> {"erro_saida": "texto"}       linha pro stderr
+              com "cru": true, o texto vai do jeito que veio, sem a quebra de
+              linha no fim (é assim que um texto grande vai em pedaços exatos)
     worker -> {"fim": true, "codigo": 0, "erro": "...", "artefato": N}
               e, com "artefato", exatamente N bytes crus logo depois (a imagem)
 
@@ -282,8 +284,12 @@ class Reply:
         self.finished = True
         self._json(recusado=reason)
 
-    def out(self, text: str) -> None:
-        self._json(saida=text)
+    def out(self, text: str, raw: bool = False) -> None:
+        """Manda pro stdout. raw=True: sem a quebra de linha no fim (pedaço de um texto maior)."""
+        if raw:
+            self._json(saida=text, cru=True)
+        else:
+            self._json(saida=text)
 
     def err(self, text: str) -> None:
         self._json(erro_saida=text)

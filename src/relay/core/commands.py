@@ -37,6 +37,7 @@ METADATA_NAMES = (
     "CATEGORIA",
     "WORKER",
     "WORKER_OBRIGATORIO",
+    "SAIDA_SENSIVEL",
 )
 
 
@@ -54,6 +55,8 @@ class CommandMeta:
     # Programa de pé que faz o trabalho sem abrir processo (core/worker.py).
     worker: str = ""
     worker_obrigatorio: bool = False
+    # A saída pode ter segredo (ex.: área de transferência): a interface não guarda no histórico.
+    saida_sensivel: bool = False
     avisos: list[str] = field(default_factory=list)
 
     def to_wire(self) -> dict:
@@ -64,8 +67,9 @@ class CommandMeta:
                 data.pop(key)
         if data["parametros"] is None:
             data.pop("parametros")
-        if not data["worker_obrigatorio"]:
-            data.pop("worker_obrigatorio")
+        for key in ("worker_obrigatorio", "saida_sensivel"):
+            if not data[key]:
+                data.pop(key)
         return data
 
 
@@ -154,6 +158,11 @@ def parse_metadata(name: str, source: bytes) -> CommandMeta:
                 meta.worker_obrigatorio = value
             else:
                 meta.avisos.append("WORKER_OBRIGATORIO precisa ser True ou False")
+        elif key == "SAIDA_SENSIVEL":
+            if isinstance(value, bool):
+                meta.saida_sensivel = value
+            else:
+                meta.avisos.append("SAIDA_SENSIVEL precisa ser True ou False")
         elif key == "CATEGORIA":
             if isinstance(value, str) and 0 < len(value) <= MAX_CATEGORY and not _CONTROL.search(value):
                 meta.categoria = value.strip()
