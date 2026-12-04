@@ -953,3 +953,13 @@ aparece na tela, mas o histórico da interface guarda só um aviso no lugar do
 stdout. O "Copiar saída" agora copia só o stdout (sem stdout, copia tudo, pra
 dar pra copiar o erro): assim o texto lido na outra máquina vem pra cá exato,
 sem o aviso de "rodei do jeito antigo" junto.
+
+**D129. O autodigitar lembra o preparo e a velocidade.**
+O formulário do `autodigitar` começava sempre no padrão do comando (60 s e 110
+ppm), e nas Configurações os dois só ficavam salvos clicando em Salvar. Agora
+existe um lugar só pra eles, o config do tttttt: o formulário começa com o que
+está lá, e guarda de volta quando você roda ou sai da tela. Nas Configurações,
+velocidade, preparo e som salvam ao mudar (o botão ficou só pra senha), e
+fechar a janela confirma um número digitado sem Enter. De quebra, o histórico
+guarda o texto do autodigitar como `***`: ele vai cifrado, e repetir do
+histórico cifraria o cifrado, e o tttttt digitaria lixo.
