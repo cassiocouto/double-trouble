@@ -8,6 +8,9 @@ Cuidado: a área de transferência pode ter senha. Por isso este comando é
 SAIDA_SENSIVEL: a interface não guarda o texto no histórico. Se só um
 controlador deve poder ler, restrinja com 'relay agente permissoes'.
 
+No Mac lê pelo AppKit (osascript em JavaScript), texto ou imagem. O macOS
+pode perguntar se deixa o Python colar: clique Permitir.
+
 Sem abrir processo: com o worker de tela de pé (serviço relay-print, X11), o
 agente nem roda este arquivo. Ele pede pro worker, que lê direto pela libX11,
 e nenhum processo novo aparece na máquina. Sem o worker, este arquivo roda e
@@ -92,7 +95,24 @@ def from_x11() -> None:
         give_text(clip.text)
 
 
-if wayland:
+def from_mac() -> None:
+    from relay import mac
+
+    try:
+        kind, data = mac.read_clipboard(want)
+    except mac.MacError as e:
+        sys.exit(str(e))
+    if kind == mac.EMPTY:
+        print("a área de transferência está vazia", file=sys.stderr)
+    elif kind == mac.IMAGE:
+        give_image(data)
+    else:
+        give_text(data)
+
+
+if sys.platform == "darwin":
+    from_mac()
+elif wayland:
     from_wayland()
 else:
     from_x11()

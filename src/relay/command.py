@@ -24,9 +24,9 @@ from typing import Any
 _cache: dict[str, Any] | None = None
 
 SESSION_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
-# Pastas de binário do usuário que o PATH curto do serviço do systemd costuma
-# deixar de fora.
-USER_BIN_DIRS = ("~/.local/bin", "~/bin", "~/.cargo/bin", "/usr/local/bin")
+# Pastas de binário do usuário que o PATH curto do serviço (systemd ou launchd)
+# costuma deixar de fora. /opt/homebrew/bin é o Homebrew no Mac com chip Apple.
+USER_BIN_DIRS = ("~/.local/bin", "~/bin", "~/.cargo/bin", "/usr/local/bin", "/opt/homebrew/bin")
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -150,12 +150,29 @@ def _open_via_portal(uri: str) -> bool:
     return True
 
 
+def _open_on_mac(uri: str) -> None:
+    """O `open` do macOS pede pro sistema abrir com o app padrão e sai na hora.
+
+    Quem abre o navegador é o próprio macOS, fora do grupo do comando, então
+    ele continua aberto quando o comando acaba.
+    """
+    if uri.startswith("-"):
+        raise ValueError("link inválido")
+    r = subprocess.run(["open", uri], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=False)
+    if r.returncode != 0:
+        raise SystemExit(f"o macOS não abriu o link ({(r.stderr or r.stdout).strip()[:200]})")
+
+
 def open_uri(uri: str) -> str:
     """Abre um link (ou arquivo) com o programa padrão desta máquina, na tela dela.
 
-    Tenta o portal do desktop primeiro. Se não der, usa o xdg-open fora do
-    agente (detach). Devolve como abriu: "portal", "systemd" ou "direto".
+    No Mac usa o `open`. No Linux tenta o portal do desktop primeiro e, se não
+    der, usa o xdg-open fora do agente (detach). Devolve como abriu: "mac",
+    "portal", "systemd" ou "direto".
     """
+    if sys.platform == "darwin":
+        _open_on_mac(uri)
+        return "mac"
     if _open_via_portal(uri):
         return "portal"
     return detach(["xdg-open", uri])

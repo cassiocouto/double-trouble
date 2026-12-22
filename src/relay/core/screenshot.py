@@ -36,6 +36,7 @@ TOOLS = [
     "grim",
     "gnome-screenshot",
     "gnome-shell",
+    "screencapture",
 ]
 
 

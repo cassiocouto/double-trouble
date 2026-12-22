@@ -26,6 +26,7 @@ if parts.scheme not in ("http", "https") or not parts.netloc:
 # Quem abre é a sessão gráfica desta máquina (o navegador padrão), não o agente.
 how = open_uri(url)
 notes = {
+    "mac": "pelo macOS",
     "portal": "pelo desktop",
     "systemd": "pelo xdg-open",
     "direto": "direto, sem o systemd (navegador em snap pode não abrir)",
