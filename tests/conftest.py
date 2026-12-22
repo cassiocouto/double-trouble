@@ -30,7 +30,7 @@ def isolated_dirs(tmp_path, monkeypatch, request):
     if sys.platform == "darwin":
         # No Mac o caminho de um socket unix tem no máximo 104 bytes, e a pasta
         # temporária do pytest lá é comprida demais. Usa uma curta no /tmp.
-        run = tempfile.mkdtemp(prefix="rl-", dir="/tmp")
+        run = os.path.realpath(tempfile.mkdtemp(prefix="rl-", dir="/tmp"))  # /tmp é link pro /private/tmp
         request.addfinalizer(lambda: shutil.rmtree(run, ignore_errors=True))
         monkeypatch.setenv("XDG_RUNTIME_DIR", run)
     else:

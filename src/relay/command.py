@@ -28,6 +28,7 @@ SESSION_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_AD
 # costuma deixar de fora. /opt/homebrew/bin é o Homebrew no Mac com chip Apple.
 USER_BIN_DIRS = ("~/.local/bin", "~/bin", "~/.cargo/bin", "/usr/local/bin", "/opt/homebrew/bin")
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+IS_MAC = sys.platform == "darwin"
 
 
 def user_path() -> str:
@@ -170,7 +171,7 @@ def open_uri(uri: str) -> str:
     der, usa o xdg-open fora do agente (detach). Devolve como abriu: "mac",
     "portal", "systemd" ou "direto".
     """
-    if sys.platform == "darwin":
+    if IS_MAC:
         _open_on_mac(uri)
         return "mac"
     if _open_via_portal(uri):

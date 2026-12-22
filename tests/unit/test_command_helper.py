@@ -11,7 +11,11 @@ from relay import command
 
 @pytest.fixture
 def fakebin(tmp_path, monkeypatch):
-    """PATH só com programas falsos: nada de verdade abre na tela."""
+    """PATH só com programas falsos: nada de verdade abre na tela.
+
+    Testa o caminho do Linux mesmo rodando no Mac (o do Mac tem teste próprio).
+    """
+    monkeypatch.setattr(command, "IS_MAC", False)
     d = tmp_path / "bin"
     d.mkdir()
     monkeypatch.setenv("PATH", str(d))
@@ -59,6 +63,23 @@ def test_systemd_failure_is_reported_and_runs_directly(monkeypatch, fakebin, cap
             break
         time.sleep(0.05)
     assert "xdg-open https://exemplo.com" in calls(fakebin)
+
+
+def test_mac_uses_open(monkeypatch, fakebin):
+    monkeypatch.setattr(command, "IS_MAC", True)
+    fakebin("open")
+    assert command.open_uri("https://example.com/?a=1&b=2") == "mac"
+    assert calls(fakebin) == "open https://example.com/?a=1&b=2\n"
+
+
+def test_mac_open_refuses_option_and_reports_failure(monkeypatch, fakebin):
+    monkeypatch.setattr(command, "IS_MAC", True)
+    fakebin("open", code=1, stderr="LSOpenURLsWithRole() failed")
+    with pytest.raises(ValueError):
+        command.open_uri("-a Calculator")
+    assert calls(fakebin) == ""
+    with pytest.raises(SystemExit, match="o macOS não abriu o link"):
+        command.open_uri("https://example.com")
 
 
 def test_portal_without_session_bus_says_no():

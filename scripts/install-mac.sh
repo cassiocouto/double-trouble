@@ -126,7 +126,15 @@ if [[ ! -x "$VENV/bin/python" ]]; then
   "$PYTHON" -m venv "$VENV"
 fi
 pip_args=(--quiet --disable-pip-version-check)
-if "$VENV/bin/python" -c 'import setuptools, sys; sys.exit(0 if int(setuptools.__version__.split(".")[0]) >= 61 else 1)' 2>/dev/null; then
+# Sem isolamento só se o setuptools daqui sabe fazer wheel: 70.1+ sozinho, ou
+# um mais velho (61+) com o pacote wheel. O do Python 3.10 do python.org (65.x,
+# sem wheel) falhava com "invalid command 'bdist_wheel'".
+if "$VENV/bin/python" -c '
+import importlib.util, sys
+import setuptools
+v = tuple(int(x) for x in setuptools.__version__.split(".")[:2])
+sys.exit(0 if v >= (70, 1) or (v >= (61, 0) and importlib.util.find_spec("wheel")) else 1)
+' 2>/dev/null; then
   pip_args+=(--no-build-isolation)
 fi
 build_dir="$(mktemp -d)"
