@@ -16,6 +16,7 @@ import contextlib
 import getpass
 import queue
 import secrets
+import signal
 import sys
 import threading
 import time
@@ -329,36 +330,32 @@ def stream_run(c: Client, a, start) -> None:
     t.start()
     job_id = None
     result = None
-    interrupted = 0
-    while True:
-        try:
-            ev = events.get(timeout=0.2)
-        except queue.Empty:
-            continue
-        except KeyboardInterrupt:
-            interrupted += 1
-            if interrupted > 1 or not job_id:
-                c.abort()
-                raise Exit(130, "interrompido. O job pode continuar rodando lá") from None
-            warn(f"cancelando o job {job_id}... (Ctrl+C de novo pra sair sem esperar)")
+    # O Ctrl+C só marca. Quem age é o laço, num ponto certo: um KeyboardInterrupt
+    # no meio de um print saía sem cancelar o job lá (o Mac pegou isso).
+    pressed: list[int] = []
+    handled = 0
+    with _sigint_marks(pressed):
+        while True:
+            while handled < len(pressed):
+                handled += 1
+                if handled > 1 or not job_id:
+                    c.abort()
+                    raise Exit(130, "interrompido. O job pode continuar rodando lá")
+                warn(f"cancelando o job {job_id}... (Ctrl+C de novo pra sair sem esperar)")
+                try:
+                    Client(c.cfg, c.machine).cancel(job_id)
+                except RelayError as e:
+                    warn(f"não consegui cancelar ({e})")
             try:
-                Client(c.cfg, c.machine).cancel(job_id)
-            except RelayError as e:
-                warn(f"não consegui cancelar ({e})")
-            continue
-        if ev is None:
-            break
-        tipo = ev.get("tipo")
-        if tipo == "aceito":
-            job_id = ev.get("job")
-            if a.sem_esperar:
-                say(f"job {job_id} começou em {c.machine.name}. Veja com: relay status {a.maquina} {job_id}")
-        elif tipo == "saida":
-            target = sys.stderr if ev.get("fluxo") == "stderr" else sys.stdout
-            target.write(ev.get("dados", ""))
-            target.flush()
-        elif tipo in ("fim", "job"):
-            result = ev.get("resultado") or ev.get("estado")
+                ev = events.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            except KeyboardInterrupt:
+                pressed.append(1)  # sem o marcador (fora da thread principal)
+                continue
+            if ev is None:
+                break
+            job_id, result = _show_event(ev, a, c, job_id, result)
     t.join()
     if "error" in box:
         raise box["error"]
@@ -368,6 +365,35 @@ def stream_run(c: Client, a, start) -> None:
     if a.sem_esperar and result is None:
         return
     finish_result(result)
+
+
+@contextlib.contextmanager
+def _sigint_marks(pressed: list):
+    """Enquanto dura, Ctrl+C só anota em `pressed` (na thread principal)."""
+    if threading.current_thread() is not threading.main_thread() or signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+        yield
+        return
+    old = signal.signal(signal.SIGINT, lambda *_: pressed.append(1))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, old)
+
+
+def _show_event(ev: dict, a, c: Client, job_id, result):
+    """Mostra um evento do job. Devolve (job_id, result) atualizados."""
+    tipo = ev.get("tipo")
+    if tipo == "aceito":
+        job_id = ev.get("job")
+        if a.sem_esperar:
+            say(f"job {job_id} começou em {c.machine.name}. Veja com: relay status {a.maquina} {job_id}")
+    elif tipo == "saida":
+        target = sys.stderr if ev.get("fluxo") == "stderr" else sys.stdout
+        target.write(ev.get("dados", ""))
+        target.flush()
+    elif tipo in ("fim", "job"):
+        result = ev.get("resultado") or ev.get("estado")
+    return job_id, result
 
 
 def save_artifact(outcome, a) -> None:

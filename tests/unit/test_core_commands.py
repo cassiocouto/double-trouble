@@ -177,8 +177,7 @@ def test_resolved_fd_is_the_checked_file(make_cmd, base):
     try:
         p.unlink()
         p.write_text('print("trocado")\n')
-        with open(f"/proc/self/fd/{resolved.opened.fd}") as f:
-            assert f.read() == 'print("original")\n'
+        assert os.pread(resolved.opened.fd, 1000, 0) == b'print("original")\n'
     finally:
         resolved.close()
 

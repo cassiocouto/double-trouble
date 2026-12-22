@@ -36,8 +36,11 @@ Não existe ação de "rodar código", nem shell, nem comando digitado. O nome
 passa pela regex `^[a-z0-9][a-z0-9_-]{0,63}$` (sem `/`, sem `.`, sem `..`). O
 arquivo é aberto pelo fd da pasta com `O_NOFOLLOW` (link simbólico é
 recusado) e `O_NONBLOCK` (um FIFO não trava nada), conferido pelo `fstat`, e
-**executado pelo próprio fd** (`/proc/self/fd/N`). Trocar o arquivo entre a
-checagem e a execução não muda o que roda. Argumentos vão direto pro `execve`,
+**executado pelo próprio fd**: um carregador pequeno (`python -c`) lê o fd com
+`pread`, fecha ele e roda o código como `__main__`. Igual no Linux e no Mac
+(lá não existe `/proc/self/fd`, e o `/dev/fd/N` divide a posição de leitura).
+Trocar o arquivo entre a checagem e a execução não muda o que roda, e a pasta
+de comandos não entra no `sys.path`. Argumentos vão direto pro `execve`,
 sem shell. A interface e a CLI só mostram o que o agente listou.
 Testes: `test_inv1_*`.
 
@@ -94,10 +97,13 @@ linha: recusado. Testes: `test_inv8_*`, `tests/unit/test_params.py`.
 Cada comando é líder de uma sessão nova. No timeout, no cancelamento **e
 quando o comando termina**, o grupo inteiro recebe SIGTERM e, 3 s depois,
 SIGKILL. O líder só é colhido depois (com `WNOWAIT`), então o número do grupo
-não é reusado no meio. Se o controlador desconectar, o job segue com o
-timeout dele e o resultado fica no histórico. Parar o agente cancela todos os
-jobs, e o systemd (`KillMode=control-group`) garante o resto.
-Testes: `test_inv9_*`, `tests/unit/test_runner.py`.
+não é reusado no meio. No Mac, que não tem `/proc` nem `os.waitid`, quem diz
+quem está vivo no grupo é a libproc (a do `ps`): zumbi não aparece nela, então
+o líder também fica zumbi até o grupo morrer (`agent/procinfo.py`). Se o
+controlador desconectar, o job segue com o timeout dele e o resultado fica no
+histórico. Parar o agente cancela todos os jobs, e o systemd
+(`KillMode=control-group`) ou o launchd garantem o resto.
+Testes: `test_inv9_*`, `tests/unit/test_runner.py`, `tests/unit/test_loader.py`.
 
 **10. Limites de tamanho.**
 Pedido até 64 KiB, resposta até 1 MiB por frame, o tamanho é conferido antes
@@ -300,6 +306,14 @@ que ficou de fora está no `DECISIONS.md` (D30, D31).
 O worker de print (`relay-print.service`) usa o mesmo endurecimento e só pode
 abrir socket unix (`RestrictAddressFamilies=AF_UNIX`): o do X e os dele. O
 mesmo processo atende o worker `clipboard`, que lê a área de transferência.
+
+No Mac o agente é um LaunchAgent do usuário (`dev.cass.relay-agent`), com
+`Umask` 077 e sem nada de root. O macOS não tem um endurecimento como o do
+systemd pra serviço de usuário, então lá valem só as 13 regras do próprio
+agente. Em troca, o macOS pede permissão (TCC) pro Python antes de deixar ler
+a Downloads, tirar print ou ler a área de transferência: nada disso funciona
+sem você liberar uma vez. O socket dos workers confere o dono com
+`LOCAL_PEERCRED`, o par do `SO_PEERCRED`.
 
 ## A área de transferência
 

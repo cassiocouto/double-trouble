@@ -1,4 +1,7 @@
-"""Trava a tela desta máquina."""
+"""Trava a tela desta máquina.
+
+No Mac é o mesmo que Control+Command+Q.
+"""
 
 import subprocess
 import sys
@@ -7,6 +10,16 @@ ICONE = "system-lock-screen-symbolic"
 CATEGORIA = "Tela"
 CONFIRMAR = True
 TIMEOUT = 20
+
+if sys.platform == "darwin":
+    from relay import mac
+
+    try:
+        how = mac.lock_screen()
+    except mac.MacError as e:
+        sys.exit(str(e))
+    print("tela travada" if how == "login" else "tela apagada (trava se o Mac pede senha ao apagar a tela)")
+    sys.exit(0)
 
 attempts = [
     [

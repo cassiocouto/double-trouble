@@ -20,6 +20,7 @@ from collections.abc import Callable
 from ..core import tailscale
 from ..core.config import Config, ConfigSource
 from ..core.errors import RelayError
+from ..core.host import IS_MAC, service_hint
 from . import systemd
 from .jobs import Job, JobManager
 from .server import AgentServer, log
@@ -135,7 +136,8 @@ class AgentService:
                 hint = ""
                 if getattr(e, "errno", None) == errno.EADDRINUSE:
                     port = cfg.agent.port
-                    hint = f". Outro programa já usa a porta {port}. Veja quem com: ss -ltnp | grep {port}"
+                    who = f"lsof -nP -iTCP:{port} -sTCP:LISTEN" if IS_MAC else f"ss -ltnp | grep {port}"
+                    hint = f". Outro programa já usa a porta {port}. Veja quem com: {who}"
                 self._set_status(f"não consegui escutar em {host}:{cfg.agent.port} ({why}){hint}, tentando de novo")
                 # Igual à espera do Tailscale: avisa o systemd depois do prazo, senão ele
                 # mata o serviço por demora e entra em loop de reinício.
@@ -198,4 +200,4 @@ def check_not_root() -> None:
     import os
 
     if os.geteuid() == 0:
-        raise RelayError("o agente não roda como root. Use: systemctl --user start relay-agent")
+        raise RelayError(f"o agente não roda como root. Use: {service_hint()}")

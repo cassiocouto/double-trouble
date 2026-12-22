@@ -16,6 +16,9 @@ Depende da sessão gráfica:
     programas de fora (a API do shell responde "Screenshot is not allowed").
     Pra print silencioso, use a sessão "Ubuntu on Xorg" na tela de login.
     No KDE em Wayland, o spectacle funciona; em wlroots (sway), o grim.
+  * Mac: o screencapture que vem com o macOS, sem som e sem piscar. Na
+    primeira vez, ligue o Python em Ajustes do Sistema, Privacidade e
+    Segurança, Gravação de Tela (o erro mostra o caminho certo).
 
 Sem abrir processo: com o worker de print de pé (serviço relay-print, X11), o
 agente nem roda este arquivo. Ele pede o print pro worker, que tira a imagem
@@ -57,6 +60,7 @@ PARAMETROS = [
             "grim",
             "gnome-screenshot",
             "gnome-shell",
+            "screencapture",
         ],
         "padrao": "automático",
     },
@@ -71,6 +75,7 @@ p = params()
 cursor = p.get("cursor", False)
 escolha = p.get("ferramenta", AUTO)
 shot = Path(out_file).with_name("shot.png")
+
 session = os.environ.get("XDG_SESSION_TYPE", "").lower()
 wayland = session == "wayland" or (not session and os.environ.get("WAYLAND_DISPLAY"))
 
@@ -118,6 +123,7 @@ CATALOG = {
     "grim": ["grim", *(["-c"] if cursor else []), str(shot)],
     "gnome-screenshot": ["gnome-screenshot", *(["-p"] if cursor else []), "-f", str(shot)],
     "gnome-shell": gnome_shell(),
+    "screencapture": ["screencapture", "-x", *(["-C"] if cursor else []), "-t", "png", str(shot)],  # Mac
 }
 
 # Ordem do 'automático'. No X11, as silenciosas primeiro; as que piscam
@@ -145,6 +151,20 @@ def png_size(path: Path) -> str:
 def worked() -> bool:
     return shot.exists() and shot.stat().st_size > 0
 
+
+# Mac: só tem um jeito, o screencapture do próprio macOS.
+if sys.platform == "darwin":
+    from relay import mac
+
+    if escolha not in (AUTO, "screencapture"):
+        sys.exit(f"no Mac o print é pelo screencapture ('{escolha}' é do Linux)")
+    try:
+        mac.screenshot(shot, cursor=cursor)
+    except mac.MacError as e:
+        sys.exit(str(e))
+    os.replace(shot, out_file)
+    print(f"print tirado com screencapture ({png_size(Path(out_file))})")
+    sys.exit(0)
 
 if escolha == AUTO:
     order = WAYLAND_ORDER if wayland else [*X11_SILENT, *X11_FLASH]

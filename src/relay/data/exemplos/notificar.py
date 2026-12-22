@@ -1,6 +1,11 @@
-"""Mostra uma notificação na tela desta máquina."""
+"""Mostra uma notificação na tela desta máquina.
+
+No Linux usa o notify-send. No Mac, a notificação do próprio macOS (pelo
+osascript); urgente toca um som e deixa um alerta na tela até alguém clicar.
+"""
 
 import subprocess
+import sys
 
 from relay.command import caller, params
 
@@ -14,6 +19,15 @@ PARAMETROS = [
 
 p = params()
 sender = caller() or "a outra máquina"
+if sys.platform == "darwin":
+    from relay import mac
+
+    try:
+        mac.notify(f"Mensagem de {sender}", p["texto"], urgent=p["urgente"])
+    except mac.MacError as e:
+        sys.exit(f"não consegui mostrar a notificação ({e})")
+    print("notificação mostrada")
+    sys.exit(0)
 cmd = ["notify-send", "--app-name=Relay"]
 if p["urgente"]:
     cmd.append("--urgency=critical")

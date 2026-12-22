@@ -114,6 +114,84 @@ de engrenagem do lado da máquina.
 Pela interface o pareamento é igual. Em **Configurações**, uma máquina usa
 **Mostrar código** e a outra usa **Digitar código**.
 
+### No Mac (o executor)
+
+No Mac vai só o **agente** (o lado que executa) e o comando `relay`. A
+interface é GTK e fica no Linux. Assim a HP continua mandando, e o Mac
+executa. Tudo sem sudo.
+
+**1. Tailscale.** Instale o app (App Store ou tailscale.com) e entre no mesmo
+tailnet da HP.
+
+**2. Um Python novo.** O que vem no macOS é antigo demais. Com Homebrew:
+
+```bash
+brew install python@3.13
+```
+
+Sem Homebrew, use o instalador do Python 3.13 pra macOS do python.org. Se o
+Mac pedir pra instalar as ferramentas de linha de comando (por causa do
+`git`), aceite.
+
+**3. Baixe o projeto e rode o instalador.** É o mesmo `install.sh`. No Mac ele
+passa a vez pro `install-mac.sh` sozinho:
+
+```bash
+git clone -b main https://github.com/cassiocouto/double-trouble.git ~/src/relay
+```
+
+```bash
+~/src/relay/scripts/install.sh
+```
+
+Ele cria o venv, põe `relay` em `~/.local/bin`, cria os comandos de exemplo e
+liga o agente pelo launchd (`~/Library/LaunchAgents/dev.cass.relay-agent.plist`).
+O agente sobe sozinho a cada login. O log fica em
+`~/Library/Logs/relay-agent.log`.
+
+Se o `~/.local/bin` não estiver no PATH, o instalador mostra a linha pra
+colocar no `~/.zprofile`.
+
+**4. Parear com a HP.** No Mac:
+
+```bash
+relay parear
+```
+
+Na HP, com o código que apareceu no Mac:
+
+```bash
+relay parear macbook
+```
+
+**5. Permissões do macOS.** O Mac pergunta na primeira vez que cada coisa
+roda. O app que aparece nas listas é o **Python**.
+
+| Pra quê | Onde liberar |
+|---|---|
+| Agente subir no login | aviso de **Itens em segundo plano**: deixe ligado |
+| Ver e mandar arquivos (Downloads) | quando o Mac perguntar, **Permitir** |
+| `screenshot` | Ajustes do Sistema, Privacidade e Segurança, **Gravação de Tela** |
+| `notificar` | Ajustes do Sistema, Notificações, **Editor de Scripts** |
+| `area_transferencia` | se o Mac perguntar se deixa colar, **Permitir** |
+
+Se o Python não aparecer numa lista, clique em **+** e escolha o Python.app
+(o instalador mostra o caminho certo no fim, e o erro do `screenshot` também).
+O firewall do Mac, se estiver ligado, pergunta se o Python aceita conexões de
+entrada: clique **Permitir**.
+
+**6. Testar, da HP.**
+
+```bash
+relay rodar macbook status
+```
+
+Os comandos de exemplo são os mesmos e funcionam nos dois sistemas. No Mac
+o `screenshot` usa o `screencapture`, a `area_transferencia` lê pelo AppKit,
+o `notificar` usa a notificação do macOS, e o `travar_tela` é o mesmo do
+Control+Command+Q. O `autodigitar` precisa de um `tttttt` feito pro Mac, então
+lá ele só avisa que não achou.
+
 ---
 
 ## Usar
@@ -437,6 +515,31 @@ E o estado do serviço:
 systemctl --user status relay-agent
 ```
 
+**No Mac.** O log do agente fica num arquivo:
+
+```bash
+tail -f ~/Library/Logs/relay-agent.log
+```
+
+Pra reiniciar o agente:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/dev.cass.relay-agent
+```
+
+Se um comando disser que o macOS bloqueou (print, Downloads), a mensagem já
+diz onde liberar. Veja "No Mac", passo 5. Depois de liberar, reinicie o agente
+com a linha acima.
+
+**Mac: o log diz "escutando", mas a HP não alcança.** Veja se o firewall do
+Mac bloqueou o Python (Ajustes do Sistema, Rede, Firewall, Opções) e, no macOS
+15 ou mais novo, se o Python está ligado em Privacidade e Segurança, **Rede
+Local**. Depois reinicie o agente com a linha acima.
+
+**Mac, depois de atualizar o Python do Homebrew.** Se o agente parou de subir,
+o venv apontava pro Python antigo. Rode o instalador de novo (ele recria o
+venv sozinho quando vê isso).
+
 **"aviso: o worker ... (abre processo)".** O worker não estava de pé, então
 o comando rodou do jeito antigo. Veja qual está fora com `relay worker status`
 e os logs com `journalctl --user -u relay-print -f` (ou `-u tttttt-escuta`).
@@ -505,7 +608,8 @@ duração).
 ```
 
 Isso tira o serviço, o venv, o atalho e o ícone. Config, comandos, auditoria
-e histórico ficam. Pra apagar tudo, use `--tudo` (ele pergunta antes).
+e histórico ficam. Pra apagar tudo, use `--tudo` (ele pergunta antes). No Mac
+é o mesmo comando: ele tira o agente do launchd, o venv, os links e o log.
 
 ---
 

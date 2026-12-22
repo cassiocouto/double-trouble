@@ -78,6 +78,11 @@ if not texto.strip():
 # O agente roda como serviço do systemd, com PATH curto. which() procura também
 # nas pastas de binário do usuário (~/.local/bin etc.) e no shell de login.
 prog = which(PROGRAMA)
+if prog is None and sys.platform == "darwin":
+    sys.exit(
+        f"não achei o '{PROGRAMA}' neste Mac. Ele precisa de uma versão pro macOS, e o Python precisa de"
+        " permissão em Ajustes do Sistema, Privacidade e Segurança, Acessibilidade"
+    )
 if prog is None:
     sys.exit(f"não achei o '{PROGRAMA}' (procurei no PATH, em ~/.local/bin, ~/bin, /usr/local/bin e no shell de login)")
 

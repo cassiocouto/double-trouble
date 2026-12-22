@@ -11,6 +11,8 @@ Leia o `README.md`, o `docs/SEGURANCA.md` (as 13 regras de segurança) e o
 - Os papéis podem trocar. As duas têm agente e interface. Um pareamento só
   (`relay parear` numa, `relay parear <nome>` na outra) libera as duas
   direções. Nada no código pode assumir que só uma delas manda.
+- `cassios-macbook-air` é um Mac e também executa (a HP manda nele). No Mac
+  vão só o agente (launchd) e a CLI. A interface é GTK e fica no Linux.
 - A `cass-dell-brasil` saiu do par.
 
 ## Git
@@ -31,6 +33,10 @@ Leia o `README.md`, o `docs/SEGURANCA.md` (as 13 regras de segurança) e o
 - Identificadores em inglês. Textos da tela e mensagens pro usuário em
   português do Brasil, com acento.
 - Em tempo de execução, só a biblioteca padrão e o PyGObject do apt.
+- Agente e CLI rodam no Linux **e no Mac**. O que é de um sistema só fica em
+  `agent/procinfo.py`, `core/host.py`, `relay/mac.py` ou no instalador
+  (`install-mac.sh`, bash 3.2). Nada de `/proc`, `SOCK_CLOEXEC` ou
+  `systemctl` solto no resto (DECISIONS.md, D136).
 - A lógica da interface (`src/relay/gui/` fora de `app.py`, `window.py`,
   `pages.py`, `dialogs.py`, `widgets.py`, `selfcheck.py`) não importa `gi`.
   Um teste confere. Mexeu na tela? Rode `relay-gui --checar` numa máquina com GTK.
@@ -51,6 +57,8 @@ Leia o `README.md`, o `docs/SEGURANCA.md` (as 13 regras de segurança) e o
 - Testes **nunca** usam o `~/.config/relay` de verdade: o `tests/conftest.py` aponta tudo pra pastas temporárias.
 - Testes **nunca** rodam comandos que mexem na tela (`travar_tela`,
   `notificar`, `abrir_url`). Use comandos falsos criados pelo próprio teste.
+- A cada push o GitHub roda a suíte num Mac (`.github/workflows/mac.yml`).
+  Confira o resultado antes de mergear algo que mexe no agente.
 
 ## Perguntar antes
 

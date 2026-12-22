@@ -22,7 +22,7 @@ def notify(*items: str) -> bool:
     else:
         return False  # vsock e afins não são usados num serviço de usuário
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC) as s:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
             s.connect(target)
             s.sendall("\n".join(items).encode("utf-8"))
         return True

@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,9 +19,12 @@ REPO = Path(__file__).resolve().parents[2]
 # prefere o 3.12 quando existir (é ele que tem o PyGObject do apt).
 SYSTEM_PYTHON = "/usr/bin/python3.12" if os.access("/usr/bin/python3.12", os.X_OK) else "/usr/bin/python3"
 
-pytestmark = pytest.mark.skipif(
-    not os.access(SYSTEM_PYTHON, os.X_OK) or shutil.which("bash") is None, reason="precisa do python3 do sistema"
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not os.access(SYSTEM_PYTHON, os.X_OK) or shutil.which("bash") is None, reason="precisa do python3 do sistema"
+    ),
+    pytest.mark.skipif(sys.platform == "darwin", reason="no Mac o install.sh passa a vez pro install-mac.sh"),
+]
 
 
 @pytest.fixture

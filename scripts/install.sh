@@ -17,6 +17,11 @@
 
 set -euo pipefail
 
+# No Mac o serviço é do launchd e a interface não vai: tem um instalador próprio.
+if [[ "$(uname -s)" == Darwin ]]; then
+  exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install-mac.sh" "$@"
+fi
+
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${RELAY_PYTHON:-/usr/bin/python3}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -123,7 +128,15 @@ if [[ ! -x "$VENV/bin/python" ]]; then
   "$PYTHON" -m venv --system-site-packages "$VENV"
 fi
 pip_args=(--quiet --disable-pip-version-check)
-if "$VENV/bin/python" -c 'import setuptools, sys; sys.exit(0 if int(setuptools.__version__.split(".")[0]) >= 61 else 1)' 2>/dev/null; then
+# Sem isolamento só se o setuptools daqui sabe fazer wheel: 70.1+ sozinho, ou
+# um mais velho (61+) com o pacote wheel. O do Python 3.10 do python.org (65.x,
+# sem wheel) falhava com "invalid command 'bdist_wheel'".
+if "$VENV/bin/python" -c '
+import importlib.util, sys
+import setuptools
+v = tuple(int(x) for x in setuptools.__version__.split(".")[:2])
+sys.exit(0 if v >= (70, 1) or (v >= (61, 0) and importlib.util.find_spec("wheel")) else 1)
+' 2>/dev/null; then
   # setuptools do sistema serve: instala sem precisar baixar nada
   pip_args+=(--no-build-isolation)
 fi

@@ -34,6 +34,7 @@ from ..core import worker as workers
 from ..core.config import Config, ConfigSource, ControllerEntry
 from ..core.errors import AuthError, CommandError, ParamError, ProtocolError, RelayError
 from ..core.files import FileError
+from ..core.host import service_hint
 from ..core.media import ARTIFACT_CHUNK
 from ..core.params import validate_values
 from ..core.tailscale import WhoisChecker
@@ -178,7 +179,7 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         downloads_dir=None,
     ):
         if os.geteuid() == 0 or os.getuid() == 0:
-            raise RelayError("o agente não roda como root. Rode como seu usuário (systemctl --user)")
+            raise RelayError(f"o agente não roda como root. Rode como seu usuário ({service_hint()})")
         self.config_source = config_source
         cfg = config_source.get()
         if cfg is None:
@@ -445,7 +446,10 @@ class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
                     return out.error(f"o worker '{meta.worker}' {why}, e '{name}' só roda por ele", "worker")
                 else:
                     log(f"worker '{meta.worker}' {why}: '{name}' vai rodar como processo")
-                    note = f"aviso: o worker '{meta.worker}' {why}, então rodei do jeito antigo (abre processo)\n"
+                    # No Mac os workers de tela (X11) não existem: rodar como processo é
+                    # o normal lá, então não vale encher a saída de aviso.
+                    if not (sys.platform == "darwin" and why == workers.NOT_RUNNING):
+                        note = f"aviso: o worker '{meta.worker}' {why}, então rodei do jeito antigo (abre processo)\n"
             if job is None:
                 # Pasta temporária onde o comando pode escrever uma imagem/PDF que
                 # volta pro controlador. O job a apaga quando termina.

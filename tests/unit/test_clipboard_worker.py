@@ -7,6 +7,7 @@ leitura real foi conferida num Xvfb, com GTK e xclip como donos (DECISIONS.md, D
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from importlib import resources
 
@@ -303,6 +304,7 @@ def test_image_through_the_agent(example, clipboard_worker):
     assert out.artifact == PNG and out.artifact_type == "image/png"
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="no Mac a área de transferência não depende de worker nem DISPLAY")
 def test_without_the_worker_the_command_runs_and_explains(example):
     h, _ = example
     out = h.client().run("area_transferencia", params={})

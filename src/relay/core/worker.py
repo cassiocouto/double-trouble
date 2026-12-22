@@ -37,6 +37,7 @@ import select
 import socket
 import stat
 import struct
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -67,9 +68,16 @@ def valid_name(name: object) -> bool:
     return isinstance(name, str) and NAME_RE.fullmatch(name) is not None
 
 
+NOT_RUNNING = "não está de pé"
+
+
 def runtime_dir() -> Path:
     base = os.environ.get("XDG_RUNTIME_DIR")
-    return Path(base) if base else Path(f"/run/user/{os.getuid()}")
+    if base:
+        return Path(base)
+    if sys.platform == "darwin" and os.environ.get("TMPDIR"):
+        return Path(os.environ["TMPDIR"])  # no Mac é por usuário e fechada (700)
+    return Path(f"/run/user/{os.getuid()}")
 
 
 def socket_dir() -> Path:
@@ -82,12 +90,31 @@ def socket_path(name: str) -> Path:
     return socket_dir() / f"{name}.sock"
 
 
+# Mac: getsockopt(SOL_LOCAL, LOCAL_PEERCRED) devolve uma struct xucred
+# {u_int cr_version; uid_t cr_uid; short cr_ngroups; gid_t cr_groups[16]}.
+_SOL_LOCAL = 0
+_LOCAL_PEERCRED = 0x001
+_XUCRED_SIZE = 76
+
+
 def peer_uid(sock: socket.socket) -> int | None:
-    try:
-        data = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-    except OSError:
-        return None
-    return struct.unpack("3i", data)[1]
+    """Uid de quem está do outro lado do socket unix (None se não der pra saber)."""
+    if hasattr(socket, "SO_PEERCRED"):
+        try:
+            data = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        except OSError:
+            return None
+        return struct.unpack("3i", data)[1]
+    if sys.platform == "darwin":
+        try:
+            data = sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERCRED, _XUCRED_SIZE)
+        except OSError:
+            return None
+        if len(data) < 8:
+            return None
+        version, uid = struct.unpack_from("=II", data)
+        return uid if version == 0 else None
+    return None
 
 
 def _problem_with(path: Path) -> str | None:
@@ -96,7 +123,7 @@ def _problem_with(path: Path) -> str | None:
     try:
         st = os.lstat(path.parent)
     except FileNotFoundError:
-        return "não está de pé"
+        return NOT_RUNNING
     except OSError as e:
         return f"não consegui olhar a pasta dele ({e.strerror or e})"
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid or st.st_mode & 0o077:
@@ -104,7 +131,7 @@ def _problem_with(path: Path) -> str | None:
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        return "não está de pé"
+        return NOT_RUNNING
     except OSError as e:
         return f"não consegui olhar o socket ({e.strerror or e})"
     if not stat.S_ISSOCK(st.st_mode):
@@ -209,13 +236,13 @@ def connect(name: str, timeout: float = CONNECT_TIMEOUT) -> tuple[socket.socket 
     problem = _problem_with(path)
     if problem:
         return None, problem
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
         s.connect(str(path))
     except (FileNotFoundError, ConnectionRefusedError):
         s.close()
-        return None, "não está de pé"
+        return None, NOT_RUNNING
     except OSError as e:
         s.close()
         return None, f"não consegui conectar ({e.strerror or e})"
@@ -346,7 +373,7 @@ class WorkerServer:
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
             raise WorkerError(f"{folder} não é uma pasta sua fechada (precisa ser 700)")
         self._clear_stale()
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)  # o socket já nasce 600
         try:
             s.bind(str(self.path))

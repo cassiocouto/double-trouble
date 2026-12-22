@@ -105,6 +105,9 @@ class Client:
         try:
             sock.sendall(protocol.MAGIC)
             answer = protocol.read_magic(sock)
+        except (ConnectionResetError, BrokenPipeError):
+            # Fechou sem ler o que mandamos. O Linux mostra isso como fim, o Mac como reset.
+            answer = b""
         except TimeoutError:
             sock.close()
             raise ConnectionFailed(f"{m.name} aceitou a conexão mas não respondeu") from None

@@ -1019,3 +1019,68 @@ pedaços vazios. Agora cada pedaço tem `parte` e tamanho exatos, pedaço a mais
 erro, e resposta que acaba antes da hora vira `ProtocolError`. A pasta
 Downloads também não pode ser escondida (`~/.config`), mesmo que o
 `user-dirs.dirs` diga.
+
+## O executor no Mac
+
+**D136. No Mac vai só o agente, com o mesmo código.**
+O MacBook Air executa e a HP continua mandando. Agente e CLI são só
+biblioteca padrão, então rodam no Mac sem dependência nova. A interface é GTK
+e fica no Linux. Nada virou "versão Mac": as diferenças ficam em poucos
+lugares (`agent/procinfo.py`, `core/host.py`, `relay/mac.py`, o instalador) e
+o resto do código não sabe em que sistema está.
+
+**D137. Carregador no lugar do `/proc/self/fd/N`.**
+O Mac não tem `/proc`, e lá abrir `/dev/fd/N` é um `dup`: divide a posição de
+leitura com o fd do agente, que já leu o arquivo até o fim. O Python lia um
+arquivo vazio e "rodava" sem fazer nada, com código 0. Agora um carregador
+de poucas linhas (`python -c`) lê o fd com `pread`, fecha ele e roda o código
+como `__main__`, com `__file__` e `argv[0]` no caminho de verdade. O mesmo
+carregador roda no Linux, então os 900 testes de lá também testam o caminho
+do Mac. De brinde: o fd não vaza mais pro comando, e a pasta de comandos não
+entra no `sys.path`.
+
+**D138. libproc pra saber quem está vivo no grupo.**
+A regra 9 depende de não colher o líder antes do grupo morrer. No Linux isso
+vem do `/proc` e do `waitid(WNOWAIT)`. No Mac o Python não tem `os.waitid`, e
+`/proc` não existe. A libproc (`proc_listpids` por grupo e `proc_pidinfo`) dá
+as duas respostas sem abrir processo, e ela não mostra zumbi, então o líder
+fica zumbi até o fim, igual no Linux. Os offsets da struct são conferidos com o
+próprio processo na primeira vez. Se não baterem (macOS novo), cai no plano B
+(`poll()`), que mata o grupo do mesmo jeito, só sem esperar.
+
+**D139. launchd com plist gerado pelo plistlib.**
+O par do `relay-agent.service`: `KeepAlive`, `ThrottleInterval` 5,
+`Umask` 077, `ProcessType` Interactive (sem ele o macOS segura CPU e disco de
+serviço em segundo plano, e o envio de arquivo grande fica lento). O plist é
+escrito em Python, não com `sed` num modelo, pra nunca sair XML inválido por
+causa de um caminho com `&`. O instalador é um script à parte
+(`install-mac.sh`, bash 3.2 do macOS), e o `install.sh` passa a vez pra ele.
+O venv recria sozinho quando o Python de baixo some (o Homebrew trocou de
+versão).
+
+**D140. Exemplos com os programas que vêm no macOS.**
+`screencapture -x` (sem som), `osascript` pra notificação, o
+`SACLockScreenImmediate` do framework login pra travar (o Control+Command+Q),
+`open` pra links, `sysctl` pelo ctypes pro status, e a área de transferência
+pelo AppKit num JavaScript do `osascript` (texto ou imagem, TIFF vira PNG).
+Texto do usuário vai como argumento do script, nunca colado no código. Cada
+comando é um arquivo só pros dois sistemas, então o `relay exemplos` continua
+igual. Quando o macOS bloqueia (TCC), o erro diz onde liberar e mostra o
+caminho do Python.app.
+
+**D141. Teste num Mac de verdade pelo GitHub.**
+Não dá pra testar no Mac daqui. O repositório é público, e o GitHub roda a
+suíte num macOS (Python 3.10 e 3.13) a cada push, de graça. Lá também rodam
+testes que mexem na área de transferência e tiram print
+(`RELAY_TESTE_MAC_REAL=1`), que ficam desligados num Mac seu.
+
+**D142. O que o Mac de verdade mostrou.**
+A primeira rodada no macOS do GitHub achou coisas que nenhum teste no Linux
+acharia. Socket unix no Mac aceita só 104 bytes de caminho, e a pasta
+temporária de lá é comprida: os testes usam uma pasta curta. O loopback do Mac
+só tem o 127.0.0.1, então teste que precisa de um segundo IP pula lá. Um agente
+que fecha sem ler chega no Linux como fim e no Mac como reset: o cliente trata
+reset antes da resposta como "fechou sem responder", que é a mensagem que
+explica o que houve (IP fora da lista). E o setuptools do Python 3.10 do
+python.org não monta wheel sem o pacote `wheel`: o instalador só pula o
+isolamento quando o setuptools dá conta sozinho.
