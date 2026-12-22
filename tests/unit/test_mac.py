@@ -130,8 +130,9 @@ def test_osascript_error_becomes_mac_error(fakes, monkeypatch):
         mac.notify("t", "x")
 
 
-def test_lock_screen_falls_back_to_pmset(fakes):
-    # Aqui não existe o framework login do macOS: cai pro pmset.
+def test_lock_screen_falls_back_to_pmset(fakes, monkeypatch):
+    # Nunca o framework de verdade: num Mac ele travaria a tela.
+    monkeypatch.setattr(mac, "LOGIN_FRAMEWORK", "/nao/existe/login")
     assert mac.lock_screen() == "pmset"
     assert fakes() == [["pmset", "displaysleepnow"]]
 
@@ -199,6 +200,7 @@ SHIM = """
 import json, os, runpy, subprocess, shutil, sys, tempfile, ctypes
 sys.platform = "darwin"
 import relay.mac
+relay.mac.LOGIN_FRAMEWORK = "/nao/existe/login"  # num Mac de verdade, travaria a tela
 values = {
     "hw.memsize": (8 * 2**30).to_bytes(8, sys.byteorder),
     "kern.memorystatus_level": (50).to_bytes(4, sys.byteorder),

@@ -531,6 +531,11 @@ Se um comando disser que o macOS bloqueou (print, Downloads), a mensagem já
 diz onde liberar. Veja "No Mac", passo 5. Depois de liberar, reinicie o agente
 com a linha acima.
 
+**Mac: o log diz "escutando", mas a HP não alcança.** Veja se o firewall do
+Mac bloqueou o Python (Ajustes do Sistema, Rede, Firewall, Opções) e, no macOS
+15 ou mais novo, se o Python está ligado em Privacidade e Segurança, **Rede
+Local**. Depois reinicie o agente com a linha acima.
+
 **Mac, depois de atualizar o Python do Homebrew.** Se o agente parou de subir,
 o venv apontava pro Python antigo. Rode o instalador de novo (ele recria o
 venv sozinho quando vê isso).
