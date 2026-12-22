@@ -10,6 +10,11 @@
 
 set -euo pipefail
 
+# No Mac o serviço é do launchd e a interface não vai: tem um instalador próprio.
+if [[ "$(uname -s)" == Darwin ]]; then
+  exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/uninstall-mac.sh" "$@"
+fi
+
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 VENV="$DATA_HOME/relay/venv"
 CONFIG_DIR="${RELAY_DIR:-$HOME/.config/relay}"

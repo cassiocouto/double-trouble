@@ -17,6 +17,11 @@
 
 set -euo pipefail
 
+# No Mac o serviço é do launchd e a interface não vai: tem um instalador próprio.
+if [[ "$(uname -s)" == Darwin ]]; then
+  exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install-mac.sh" "$@"
+fi
+
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${RELAY_PYTHON:-/usr/bin/python3}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
