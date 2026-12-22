@@ -24,8 +24,8 @@ jobs:
         env:
           RELAY_TESTE_MAC_REAL: "1"
         run: python -m pytest -p no:cacheprovider -ra --durations=10 --junitxml=junit.xml
-      - name: resumo das falhas
-        if: failure()
+      - name: resumo das falhas e dos pulados
+        if: always()
         run: python .github/scripts/falhas.py junit.xml
       - name: ruff
         if: matrix.python == '3.13'

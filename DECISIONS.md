@@ -1073,3 +1073,14 @@ Não dá pra testar no Mac daqui. O repositório é público, e o GitHub roda a
 suíte num macOS (Python 3.10 e 3.13) a cada push, de graça. Lá também rodam
 testes que mexem na área de transferência e tiram print
 (`RELAY_TESTE_MAC_REAL=1`), que ficam desligados num Mac seu.
+
+**D142. O que o Mac de verdade mostrou.**
+A primeira rodada no macOS do GitHub achou coisas que nenhum teste no Linux
+acharia. Socket unix no Mac aceita só 104 bytes de caminho, e a pasta
+temporária de lá é comprida: os testes usam uma pasta curta. O loopback do Mac
+só tem o 127.0.0.1, então teste que precisa de um segundo IP pula lá. Um agente
+que fecha sem ler chega no Linux como fim e no Mac como reset: o cliente trata
+reset antes da resposta como "fechou sem responder", que é a mensagem que
+explica o que houve (IP fora da lista). E o setuptools do Python 3.10 do
+python.org não monta wheel sem o pacote `wheel`: o instalador só pula o
+isolamento quando o setuptools dá conta sozinho.

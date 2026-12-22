@@ -1,4 +1,4 @@
-"""Lê o junit.xml do pytest e mostra as falhas como anotações do GitHub.
+"""Lê o junit.xml do pytest e mostra as falhas (e os pulados) como anotações.
 
 O GitHub guarda só 10 anotações de erro por passo, então várias falhas vão
 juntas numa anotação só (até 30 anotações: erro, aviso e nota).
@@ -16,9 +16,13 @@ def esc(text: str) -> str:
 
 
 def main(path: str) -> None:
-    root = ET.parse(path).getroot()
+    root = ET.parse(path).getroot()  # noqa: S314 (o junit.xml é do nosso pytest, no mesmo job)
     fails = []
+    skipped = []
     for case in root.iter("testcase"):
+        node = case.find("skipped")
+        if node is not None:
+            skipped.append(f"{case.get('classname')}::{case.get('name')}: {node.get('message', '')}")
         for kind in ("failure", "error"):
             node = case.find(kind)
             if node is None:
@@ -27,8 +31,10 @@ def main(path: str) -> None:
             tail = [line for line in body if line.strip()][-MAX_LINES:]
             name = f"{case.get('classname')}::{case.get('name')}"
             fails.append(name + "\n" + "\n".join("    " + line for line in tail))
-    print(f"{len(fails)} falhas")
-    levels = ["error"] * 10 + ["warning"] * 10 + ["notice"] * 10
+    print(f"{len(fails)} falhas, {len(skipped)} pulados")
+    if skipped:
+        print(f"::notice title={len(skipped)} pulados::{esc(chr(10).join(skipped))}")
+    levels = ["error"] * 10 + ["warning"] * 10 + ["notice"] * 9
     for i, level in enumerate(levels):
         chunk = fails[i * PER_NOTE : (i + 1) * PER_NOTE]
         if not chunk:
