@@ -11,11 +11,42 @@ from dataclasses import dataclass
 
 from ..core.commands import ResolvedCommand
 from ..core.media import MAX_ARTIFACT_BYTES, MediaKind, sniff
+from ..core.safety import MAX_COMMAND_BYTES
 from .runner import OutputCallback, RunResult, RunSpec, run_process
 from .session_env import session_env
 
 # Variáveis que nunca passam do agente pro comando.
 STRIP_ENV = ("NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID", "LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES")
+
+# Roda o arquivo conferido lendo do fd que passou nas checagens, nunca pelo
+# caminho. Antes era `python /proc/self/fd/N`, que não existe no Mac (e lá o
+# /dev/fd/N divide a posição de leitura com o fd do agente: o Python lia um
+# arquivo vazio e "rodava" sem fazer nada). Este carregador funciona igual nos
+# dois: lê o fd com pread (sem mexer na posição), fecha ele (o comando nem
+# herda), tira a pasta atual do sys.path e roda o código como __main__, com
+# __file__ e sys.argv[0] apontando pro arquivo de verdade.
+LOADER = f"""\
+import os, sys, types
+fd, path = int(sys.argv[1]), sys.argv[2]
+chunks, offset = [], 0
+while offset <= {MAX_COMMAND_BYTES}:
+    chunk = os.pread(fd, 65536, offset)
+    if not chunk:
+        break
+    chunks.append(chunk)
+    offset += len(chunk)
+os.close(fd)
+if offset > {MAX_COMMAND_BYTES}:
+    sys.exit("relay: o arquivo do comando cresceu demais depois de conferido")
+if sys.path and sys.path[0] == "":
+    del sys.path[0]
+sys.argv = [path, *sys.argv[3:]]
+main = types.ModuleType("__main__")
+main.__file__ = path
+main.__builtins__ = __builtins__
+sys.modules["__main__"] = main
+exec(compile(b"".join(chunks), path, "exec", dont_inherit=True), main.__dict__)
+"""
 
 
 @dataclass
@@ -67,8 +98,8 @@ def build_spec(
 ) -> RunSpec:
     """Roda o arquivo pelo fd que foi conferido, nunca pelo caminho.
 
-    /proc/self/fd/N aponta pro mesmo arquivo que passou nas checagens, mesmo
-    se alguém trocar o arquivo no disco entre a checagem e a execução.
+    O fd aponta pro mesmo arquivo que passou nas checagens, mesmo se alguém
+    trocar o arquivo no disco entre a checagem e a execução (ver LOADER).
     """
     env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
     env.update(session_env())
@@ -82,7 +113,7 @@ def build_spec(
         env.update(extra_env)
     fd = resolved.opened.fd
     return RunSpec(
-        argv=[sys.executable, f"/proc/self/fd/{fd}", *args],
+        argv=[sys.executable, "-c", LOADER, str(fd), str(resolved.opened.path), *args],
         cwd=str(resolved.opened.path.parent),
         env=env,
         timeout=timeout,

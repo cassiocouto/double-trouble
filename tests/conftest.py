@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
+import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -10,7 +13,7 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def isolated_dirs(tmp_path, monkeypatch):
+def isolated_dirs(tmp_path, monkeypatch, request):
     """Toda pasta do relay aponta pra dentro do tmp_path do teste."""
     base = tmp_path / "relay"
     monkeypatch.setenv("RELAY_DIR", str(base))
@@ -24,19 +27,24 @@ def isolated_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHONPATH", src)
     # Sem sessao grafica: nenhum teste deve conseguir mexer na tela.
     monkeypatch.setenv("RELAY_NO_SESSION_ENV", "1")
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    if sys.platform == "darwin":
+        # No Mac o caminho de um socket unix tem no máximo 104 bytes, e a pasta
+        # temporária do pytest lá é comprida demais. Usa uma curta no /tmp.
+        run = tempfile.mkdtemp(prefix="rl-", dir="/tmp")
+        request.addfinalizer(lambda: shutil.rmtree(run, ignore_errors=True))
+        monkeypatch.setenv("XDG_RUNTIME_DIR", run)
+    else:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
         monkeypatch.delenv(key, raising=False)
     yield
 
 
 def alive(pid: int) -> bool:
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            state = f.read().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    return state not in ("Z", "X")
+    """Vivo e não zumbi. No Linux pelo /proc, no Mac pela libproc (igual ao agente)."""
+    from relay.agent.procinfo import alive as _alive
+
+    return _alive(pid)
 
 
 def wait_until(pred, timeout: float = 5.0, step: float = 0.05) -> bool:

@@ -29,6 +29,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .procinfo import group_members, leader_exited
+
 MAX_OUTPUT_BYTES = 256 * 1024
 KILL_GRACE = 3.0  # entre SIGTERM e SIGKILL
 DRAIN_GRACE = 0.5  # quanto esperar EOF de quem fugiu do grupo e segura o pipe
@@ -63,48 +65,11 @@ class RunResult:
         return self.codigo == 0 and not self.estourou_tempo and not self.cancelado and self.erro is None
 
 
-def group_members(pgid: int, skip_zombies: bool = True) -> list[int]:
-    """PIDs vivos no grupo de processos, lidos de /proc."""
-    found = []
-    try:
-        entries = os.listdir("/proc")
-    except OSError:
-        return found
-    for entry in entries:
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry}/stat", "rb") as f:
-                data = f.read()
-        except OSError:
-            continue
-        try:
-            rest = data.rsplit(b")", 1)[1].split()
-            state, pgrp = rest[0], int(rest[2])
-        except (IndexError, ValueError):
-            continue
-        if pgrp != pgid:
-            continue
-        if skip_zombies and state in (b"Z", b"X"):
-            continue
-        found.append(int(entry))
-    return found
-
-
 def _killpg(pgid: int, sig: int) -> None:
     try:
         os.killpg(pgid, sig)
     except (ProcessLookupError, PermissionError):
         pass
-
-
-def _leader_exited(pid: int) -> bool:
-    """True se o líder terminou, sem colher ele (WNOWAIT)."""
-    try:
-        info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-    except ChildProcessError:
-        return True
-    return info is not None
 
 
 class _Reader:
@@ -219,13 +184,13 @@ def run_process(
                     reason = "cancel"
                 elif now >= deadline:
                     reason = "timeout"
-                elif _leader_exited(proc.pid):
+                elif leader_exited(proc):
                     reason = "exit"
                 if reason is not None:
                     _killpg(pgid, signal.SIGTERM)
                     term_at = now
             if reason is not None:
-                leader_done = _leader_exited(proc.pid)
+                leader_done = leader_exited(proc)
                 others = [p for p in group_members(pgid) if p != proc.pid]
                 if leader_done and not others:
                     break
@@ -236,7 +201,10 @@ def run_process(
                     break  # algo que não morre nem com SIGKILL (estado D); desiste de esperar
             reader.pump(POLL)
         # Grupo vazio. Agora sim colhe o líder e lê o que sobrou nos pipes.
-        _killpg(pgid, signal.SIGKILL)
+        # (Se o plano B já colheu o líder, o número do grupo pode ter ido pra
+        # outro processo: aí não manda mais sinal nenhum.)
+        if proc.returncode is None:
+            _killpg(pgid, signal.SIGKILL)
         proc.wait()
         drain_until = time.monotonic() + DRAIN_GRACE
         while reader.open and time.monotonic() < drain_until:

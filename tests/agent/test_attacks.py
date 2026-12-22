@@ -109,11 +109,16 @@ def test_inv1_symlink_to_outside_refused(agent, tmp_path):
 
 
 def test_inv1_swapped_file_runs_what_was_checked(agent):
-    """O arquivo é executado pelo fd conferido, não pelo caminho."""
+    """O comando roda como __main__, com __file__ e argv[0] no arquivo de verdade."""
     h = agent()
-    h.make_cmd("muda", 'import os\nprint(os.environ["RELAY_COMMAND"], __file__.startswith("/proc/self/fd/"))\n')
+    h.make_cmd(
+        "muda",
+        "import os, sys\n"
+        "print(os.environ['RELAY_COMMAND'], __name__, __file__ == os.environ['RELAY_COMMAND_FILE'],"
+        " sys.argv[0] == __file__, '' in sys.path)\n",
+    )
     out = h.client().run("muda")
-    assert out.text_stdout == "muda True\n"
+    assert out.text_stdout == "muda __main__ True True False\n"
 
 
 # ==========================================================================
