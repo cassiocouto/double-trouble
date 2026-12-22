@@ -12,6 +12,7 @@ import json
 import os
 import socket
 import stat
+import sys
 import threading
 import time
 
@@ -25,6 +26,7 @@ from relay.core.errors import RemoteError
 from relay.core.worker import MAX_LINE, Connection, Reply, WorkerServer
 
 from ..conftest import wait_until
+from ..helpers import sock_dir
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"pixels de mentira" * 8
 SPAWNED = "rodou como processo"
@@ -164,7 +166,11 @@ def test_falls_back_to_a_process_when_worker_is_down(agent):
     h.make_cmd("eco", cmd())
     out = h.client().run("eco")
     assert out.text_stdout == SPAWNED + "\n"
-    assert "aviso: o worker 'eco' não está de pé" in out.text_stderr
+    if sys.platform == "darwin":
+        # No Mac não tem worker nenhum: abrir processo é o normal, sem aviso.
+        assert "aviso" not in out.text_stderr
+    else:
+        assert "aviso: o worker 'eco' não está de pé" in out.text_stderr
     assert "worker" not in out.result
     assert [e["via"] for e in h.audit if e["evento"] == "rodar"] == ["processo"]
 
@@ -365,7 +371,7 @@ def test_oversized_artifact_is_dropped_with_a_reason(agent, worker, monkeypatch)
 
 def test_symlinked_socket_is_refused(agent, worker, tmp_path):
     seen: list = []
-    real = tmp_path / "outro" / "eco.sock"
+    real = sock_dir() / "outro" / "eco.sock"
     real.parent.mkdir(mode=0o700)
     worker(echo_handler(seen), path=real)
     workers.socket_dir().mkdir(mode=0o700, parents=True)

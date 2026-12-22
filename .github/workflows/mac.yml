@@ -14,16 +14,19 @@ jobs:
       matrix:
         python: ["3.10", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - name: instalar
-        run: python -m pip install --disable-pip-version-check -e '.[dev]' pytest-github-actions-annotate-failures
+        run: python -m pip install --disable-pip-version-check -e '.[dev]'
       - name: pytest
         env:
           RELAY_TESTE_MAC_REAL: "1"
-        run: python -m pytest -p no:cacheprovider -ra --durations=10
+        run: python -m pytest -p no:cacheprovider -ra --durations=10 --junitxml=junit.xml
+      - name: resumo das falhas
+        if: failure()
+        run: python .github/scripts/falhas.py junit.xml
       - name: ruff
         if: matrix.python == '3.13'
         run: ruff check src tests && ruff format --check src tests

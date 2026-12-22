@@ -20,6 +20,7 @@ from relay.core import protocol
 from relay.core.errors import AuthError, RemoteError
 
 from ..conftest import alive, wait_until
+from ..helpers import second_loopback
 
 ECHO = '"""Ecoa."""\nimport sys\nACEITA_ARGS = True\nprint("|".join(sys.argv[1:]))\n'
 PARAMS = """
@@ -950,7 +951,7 @@ def test_review_one_ip_cannot_take_every_slot(agent):
         assert extra.recv(10) == b""  # o 5º do mesmo IP é cortado na hora
         extra.close()
         req = h.build("ping")
-        reply = _raw_from("127.0.0.2", h.port, protocol.MAGIC + protocol.encode_frame(req))
+        reply = _raw_from(second_loopback(), h.port, protocol.MAGIC + protocol.encode_frame(req))
         assert reply.startswith(protocol.MAGIC) and b'"pong"' in reply
     finally:
         for s in hogs:

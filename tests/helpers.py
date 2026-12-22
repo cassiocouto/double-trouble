@@ -132,3 +132,22 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def second_loopback() -> str:
+    """127.0.0.2, ou pula o teste: no Mac o loopback só tem o 127.0.0.1."""
+    import pytest
+
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.2", 0))
+        except OSError:
+            pytest.skip("este sistema só tem o 127.0.0.1 no loopback (Mac)")
+    return "127.0.0.2"
+
+
+def sock_dir() -> Path:
+    """Pasta curta pra socket unix: no Mac o caminho tem no máximo 104 bytes."""
+    d = Path(os.environ["XDG_RUNTIME_DIR"]) / "t"
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return d

@@ -20,7 +20,7 @@ from relay.core import config as config_mod
 from relay.core.config import ConfigSource, ControllerEntry
 
 from ..conftest import wait_until
-from ..helpers import free_port
+from ..helpers import free_port, second_loopback, sock_dir
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 
@@ -29,6 +29,8 @@ class NotifySocket:
     def __init__(self, path: Path, abstract: bool = False):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         if abstract:
+            if not sys.platform.startswith("linux"):
+                pytest.skip("socket abstrato (@...) só existe no Linux")
             self.name = f"@relay-teste-{os.getpid()}-{time.monotonic_ns()}"
             self.sock.bind("\0" + self.name[1:])
         else:
@@ -59,7 +61,7 @@ class NotifySocket:
 
 @pytest.mark.parametrize("abstract", [False, True])
 def test_sd_notify(tmp_path, monkeypatch, abstract):
-    ns = NotifySocket(tmp_path / "notify", abstract)
+    ns = NotifySocket(sock_dir() / "notify", abstract)
     monkeypatch.setenv("NOTIFY_SOCKET", ns.name)
     assert systemd.notify("READY=1", "STATUS=oi")
     assert wait_until(lambda: ns.has("READY=1\nSTATUS=oi"))
@@ -204,8 +206,8 @@ def test_service_rebinds_when_ip_changes(tmp_path):
     t = threading.Thread(target=svc.run, daemon=True)
     t.start()
     assert wait_until(lambda: svc.address and svc.address[0] == "127.0.0.1", timeout=10)
-    ip["v"] = "127.0.0.2"
-    assert wait_until(lambda: svc.address and svc.address[0] == "127.0.0.2", timeout=10)
+    ip["v"] = other = second_loopback()
+    assert wait_until(lambda: svc.address and svc.address[0] == other, timeout=10)
     svc.stop()
     t.join(10)
 
@@ -270,7 +272,7 @@ def test_agent_process_notifies_systemd(tmp_path):
         cfg.agent.listen = "127.0.0.1"
 
     config_mod.update(loopback, base / "relay.json")
-    ns = NotifySocket(tmp_path / "notify")
+    ns = NotifySocket(sock_dir() / "notify")
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(tmp_path),
@@ -323,7 +325,8 @@ def test_service_reports_busy_port_and_still_becomes_ready(tmp_path):
     try:
         assert wait_until(lambda: any("READY=1" in m for m in sent), timeout=5)
         statuses = [x for m in sent for x in m if x.startswith("STATUS=")]
-        assert any("Outro programa já usa a porta" in x and "ss -ltnp" in x for x in statuses)
+        hint = "lsof -nP" if sys.platform == "darwin" else "ss -ltnp"
+        assert any("Outro programa já usa a porta" in x and hint in x for x in statuses)
         assert svc.server is None
         busy.close()  # a porta liberou: o agente pega ela sozinho
         assert wait_until(lambda: svc.server is not None, timeout=5)
