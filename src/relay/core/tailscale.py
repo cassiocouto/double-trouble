@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -15,12 +16,25 @@ from .errors import AuthError
 TAILSCALE_RANGES = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 
 
+# No Mac o serviço do launchd tem um PATH curto, e o app do Tailscale (App Store
+# ou o do site) guarda a linha de comando dentro do próprio app. "Install CLI"
+# nas configurações do app e o Homebrew põem um `tailscale` nas outras pastas.
+MAC_CANDIDATES = (
+    "/usr/local/bin/tailscale",
+    "/opt/homebrew/bin/tailscale",
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+)
+
+
 def binary() -> str | None:
     """Caminho do `tailscale`. RELAY_TAILSCALE troca o binário (usado nos testes)."""
     override = os.environ.get("RELAY_TAILSCALE")
     if override:
         return override if os.access(override, os.X_OK) else None
-    return shutil.which("tailscale")
+    found = shutil.which("tailscale")
+    if found or sys.platform != "darwin":
+        return found
+    return next((c for c in MAC_CANDIDATES if os.access(c, os.X_OK)), None)
 
 
 def _run(args: list[str], timeout: float = 5) -> str | None:

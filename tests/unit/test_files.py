@@ -16,6 +16,8 @@ from relay.core.files import FileError
 @pytest.fixture(autouse=True, params=["sem-nome", "com-nome"])
 def temp_mode(request, monkeypatch):
     """Cada teste roda com O_TMPFILE e com o temporário com nome (disco vfat, por exemplo)."""
+    if request.param == "sem-nome" and not hasattr(os, "O_TMPFILE"):
+        pytest.skip("este sistema não tem O_TMPFILE (Mac): só vale o temporário com nome")
     monkeypatch.setattr(files, "USE_TMPFILE", request.param == "sem-nome")
     return request.param
 

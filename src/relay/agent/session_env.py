@@ -1,13 +1,15 @@
 """Ambiente da sessão gráfica, lido do systemd do usuário na hora de cada execução.
 
 O agente pode ter subido antes do login gráfico, então o ambiente dele pode
-não ter DISPLAY e afins. Perguntar ao systemd na hora resolve isso.
+não ter DISPLAY e afins. Perguntar ao systemd na hora resolve isso. No Mac não
+precisa: o launchd só sobe o agente depois do login, já na sessão gráfica.
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 
 SESSION_ENV_KEYS = (
     "DISPLAY",
@@ -33,6 +35,8 @@ def parse_show_environment(text: str) -> dict[str, str]:
 def session_env() -> dict[str, str]:
     if os.environ.get("RELAY_NO_SESSION_ENV"):
         return {}  # usado pelos testes: nunca pegar a sessão gráfica de verdade
+    if sys.platform == "darwin":
+        return {}  # no Mac o launchd já roda o agente dentro da sessão do usuário
     try:
         r = subprocess.run(
             ["systemctl", "--user", "show-environment"],

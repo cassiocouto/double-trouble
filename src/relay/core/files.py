@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 import threading
 from pathlib import Path
 
@@ -40,6 +41,8 @@ MAX_PATH_CHARS = 4096
 MAX_NAME_BYTES = 255
 TEMP_PREFIX = ".relay-recebendo-"
 SPACE_MARGIN = 64 * 1024 * 1024  # nunca enche o disco até o fim
+# Lixo que o Finder deixa em toda pasta do Mac. Nem aparece na lista.
+FINDER_JUNK = frozenset({".DS_Store", ".localized"})
 DOUBLE_EXTENSIONS = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 STALE_TEMP_SECONDS = 15 * 60  # temporário com nome parado há mais que isso é sobra de um processo que morreu
@@ -96,6 +99,17 @@ def downloads_dir(env=None) -> Path:
 # --------------------------------------------------------------------------- caminhos
 
 
+def why(e: OSError) -> str:
+    """O motivo do erro, com o caminho pra liberar quando o macOS bloqueou a pasta."""
+    text = e.strerror or str(e)
+    if sys.platform == "darwin" and e.errno in (errno.EPERM, errno.EACCES):
+        text += (
+            ". O macOS bloqueou: em Ajustes do Sistema, Privacidade e Segurança, Arquivos e Pastas,"
+            " ligue a pasta Downloads pro Python (ou dê Acesso Total ao Disco pra ele)"
+        )
+    return text
+
+
 def check_name(name: object) -> str:
     """Um nome de arquivo ou pasta solto, sem barra nem truque."""
     if not isinstance(name, str) or name in ("", ".", ".."):
@@ -133,11 +147,13 @@ def _open_root(root: Path, create: bool) -> int:
             raise FileError(f"a pasta {root} não existe", "nao_existe") from None
     except NotADirectoryError:
         raise FileError(f"{root} não é uma pasta", "tipo") from None
+    except OSError as e:
+        raise FileError(f"não consegui abrir {root} ({why(e)})", "pasta") from None
     try:
         root.mkdir(parents=True, exist_ok=True)
         return os.open(root, flags)
     except OSError as e:
-        raise FileError(f"não consegui criar {root} ({e.strerror or e})", "pasta") from None
+        raise FileError(f"não consegui criar {root} ({why(e)})", "pasta") from None
 
 
 def open_folder(root: Path, parts: list[str], create_root: bool = False) -> int:
@@ -153,7 +169,7 @@ def open_folder(root: Path, parts: list[str], create_root: bool = False) -> int:
                 raise FileError(
                     f"'{'/'.join(parts[: i + 1])}' não é uma pasta (link simbólico não vale)", "tipo"
                 ) from None
-            raise FileError(f"não consegui abrir '{part}' ({e.strerror or e})", "pasta") from None
+            raise FileError(f"não consegui abrir '{part}' ({why(e)})", "pasta") from None
         finally:
             os.close(fd)
         fd = nxt
@@ -183,7 +199,7 @@ def list_dir(root: Path, rel: object = "") -> dict:
         with os.scandir(fd) as it:
             for entry in it:
                 name = entry.name
-                if name.startswith(TEMP_PREFIX):
+                if name.startswith(TEMP_PREFIX) or name in FINDER_JUNK:
                     continue
                 try:
                     name.encode("utf-8")
@@ -201,7 +217,7 @@ def list_dir(root: Path, rel: object = "") -> dict:
                     break
                 found.append(item)
     except OSError as e:
-        raise FileError(f"não consegui ler a pasta ({e.strerror or e})", "pasta") from None
+        raise FileError(f"não consegui ler a pasta ({why(e)})", "pasta") from None
     finally:
         os.close(fd)
     found.sort(key=lambda i: (i["tipo"] != "pasta", i["nome"].casefold(), i["nome"]))
@@ -233,7 +249,7 @@ def open_file(root: Path, rel: object) -> tuple[int, str, int, float]:
     except OSError as e:
         if e.errno == errno.ELOOP:
             raise FileError(f"'{name}' é um link simbólico, e link não vai", "tipo") from None
-        raise FileError(f"não consegui abrir '{name}' ({e.strerror or e})", "arquivo") from None
+        raise FileError(f"não consegui abrir '{name}' ({why(e)})", "arquivo") from None
     finally:
         os.close(dir_fd)
     st = os.fstat(fd)
@@ -376,7 +392,7 @@ class Incoming:
             self.temp = TEMP_PREFIX + secrets.token_hex(8)
             return os.open(self.temp, flags | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.dir_fd)
         except OSError as e:
-            raise FileError(f"não consegui gravar na pasta ({e.strerror or e})", "pasta") from None
+            raise FileError(f"não consegui gravar na pasta ({why(e)})", "pasta") from None
 
     def write(self, data: bytes) -> None:
         if self.fd is None:
