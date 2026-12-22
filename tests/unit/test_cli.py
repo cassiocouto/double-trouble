@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 import pytest
 
@@ -110,3 +111,69 @@ def test_relay_alone_with_no_pairs(base, capsys):
     config_mod.save(config_mod.default_config("sozinha"))
     main([])
     assert "Ainda não está pareada" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- Ctrl+C no meio do print
+
+
+def _ctrl_c_harness(monkeypatch, presses: int):
+    """stream_run com um job falso. O Ctrl+C chega no meio do print da saída."""
+    import io
+    import signal
+    import types
+
+    from relay.cli import main as cli
+
+    cancelled: list = []
+    release = threading.Event()
+
+    class FakeClient:
+        def __init__(self, cfg=None, machine=None):
+            self.cfg, self.machine = cfg, machine
+
+        def cancel(self, job):
+            cancelled.append(job)
+            release.set()
+
+        def abort(self):
+            release.set()
+
+    def start(client, put):
+        put({"tipo": "aceito", "job": "j1"})
+        put({"tipo": "saida", "fluxo": "stdout", "dados": "tique 0\n"})
+        release.wait(5)
+        put({"tipo": "fim", "resultado": {"estado": "cancelado", "codigo": None}})
+
+    class CtrlCWhilePrinting(io.StringIO):
+        def write(self, text):
+            for _ in range(presses):
+                os.kill(os.getpid(), signal.SIGINT)
+            return super().write(text)
+
+    out = CtrlCWhilePrinting()
+    monkeypatch.setattr(cli, "Client", FakeClient)
+    monkeypatch.setattr(cli.sys, "stdout", out)
+    c = FakeClient("cfg", types.SimpleNamespace(name="b"))
+    a = types.SimpleNamespace(sem_esperar=False, maquina="b")
+    try:
+        with pytest.raises(cli.Exit) as e:
+            cli.stream_run(c, a, start)
+    except KeyboardInterrupt:
+        pytest.fail("o Ctrl+C escapou do stream_run sem cancelar o job")
+    return e.value, cancelled, out
+
+
+def test_ctrl_c_in_the_middle_of_a_print_still_cancels_the_job(monkeypatch, capsys):
+    """Antes, o KeyboardInterrupt saía de dentro do print e a CLI ia embora sem cancelar."""
+    exit_, cancelled, out = _ctrl_c_harness(monkeypatch, presses=1)
+    assert cancelled == ["j1"]
+    assert exit_.code == 130
+    assert out.getvalue() == "tique 0\n"
+    err = capsys.readouterr().err
+    assert "cancelando o job j1" in err and "job cancelado" in err
+
+
+def test_second_ctrl_c_leaves_without_waiting(monkeypatch, capsys):
+    exit_, cancelled, _ = _ctrl_c_harness(monkeypatch, presses=2)
+    assert cancelled == ["j1"]
+    assert exit_.code == 130 and "pode continuar rodando" in str(exit_)
